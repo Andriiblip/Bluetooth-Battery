@@ -72,6 +72,10 @@ ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
 
 setTheme(Theme.DARK)
 
+# Як часто опитувати Windows про пристрої (мілісекунди).
+# Більше число дає менше навантаження у фоні, але повільніше оновлення заряду.
+POLL_INTERVAL_MS = 30000
+
 
 class BluetoothMonitor(FluentWindow):
 
@@ -95,6 +99,11 @@ class BluetoothMonitor(FluentWindow):
         self.scanner = None
         self.scanned_devices = {}
         self.notified_thresholds = set()
+
+        # Кеші: щоб не перемальовувати те, що не змінилося
+        self.last_devices = None
+        self.card_state = {}
+        self.tray_state = {}
         self.monitor_thread = None
 
         # Збереження налаштувань
@@ -137,6 +146,7 @@ class BluetoothMonitor(FluentWindow):
         exit_action.triggered.connect(self.exit_application)
 
         self.tray_menu = tray_menu
+        self.apply_tray_menu_theme()
         self.tray_icon.activated.connect(self.on_tray_activated)
 
         # Автоматичне оновлення кожні 30 секунд
@@ -144,7 +154,7 @@ class BluetoothMonitor(FluentWindow):
         self.refresh_timer.timeout.connect(
             self.refresh_windows_devices
         )
-        self.refresh_timer.start(30000)
+        self.refresh_timer.start(POLL_INTERVAL_MS)
 
         # Перше оновлення
         self.refresh_windows_devices()
@@ -571,6 +581,47 @@ class BluetoothMonitor(FluentWindow):
                     background-color: {hover};
                 }}
             """)
+
+        self.apply_tray_menu_theme()
+
+    def apply_tray_menu_theme(self):
+
+        # Меню створюється пізніше за першу тему, тож перевіряємо, чи воно є
+        menu = getattr(self, "tray_menu", None)
+
+        if menu is None:
+            return
+
+        c = self.theme_colors()
+
+        # Свій стиль потрібен, бо загальний стиль вікна робить фон
+        # усіх віджетів прозорим, і меню втрачало власний фон.
+        menu.setStyleSheet(f"""
+            QMenu {{
+                background-color: {c['card']};
+                color: {c['text']};
+                border: 1px solid {c['border']};
+                padding: 4px;
+            }}
+
+            QMenu::item {{
+                background-color: transparent;
+                color: {c['text']};
+                padding: 6px 28px 6px 14px;
+                min-width: 90px;
+            }}
+
+            QMenu::item:selected {{
+                background-color: {c['selection']};
+                color: {c['text']};
+            }}
+
+            QMenu::separator {{
+                height: 1px;
+                background-color: {c['border']};
+                margin: 4px 6px;
+            }}
+        """)
 
 
 
@@ -1177,15 +1228,18 @@ class BluetoothMonitor(FluentWindow):
 
         self.update_disconnected_section()
 
-    def  display_windows_devices(self, devices):
+    def display_windows_devices(self, devices):
 
-        print("DEVICES RECEIVED BY UI:", devices)
+        # Запам'ятовуємо останні дані: ними можна швидко оновити вікно,
+        # коли його відкриють, не опитуючи Windows ще раз
+        self.last_devices = devices
 
         now = datetime.now().strftime("%H:%M:%S")
         tc = self.theme_colors()
         light = self.is_light_theme()
+        window_visible = self.isVisible()
 
-                # Підключені пристрої
+        # Підключені пристрої
         found_devices = {}
 
         for device in devices:
@@ -1202,7 +1256,7 @@ class BluetoothMonitor(FluentWindow):
             if key:
                 found_devices[key] = device
 
-            # Додаємо пристрої, знайдені останнім скануванням
+        # Додаємо пристрої, знайдені останнім скануванням
         for address, scanned in self.scanned_devices.items():
 
             if address not in found_devices:
@@ -1215,7 +1269,7 @@ class BluetoothMonitor(FluentWindow):
                     "battery": None
                 }
 
-            # Видаляємо картки пристроїв, яких більше немає
+        # Видаляємо картки пристроїв, яких більше немає
         for key in list(self.device_cards.keys()):
 
             if key not in found_devices:
@@ -1223,6 +1277,7 @@ class BluetoothMonitor(FluentWindow):
                 card = self.device_cards.pop(key)
                 self.mouse_widgets.pop(key, None)
                 self.card_connected.pop(key, None)
+                self.card_state.pop(key, None)
 
                 self.cards_layout.removeWidget(card)
                 self.disconnected_layout.removeWidget(card)
@@ -1253,20 +1308,43 @@ class BluetoothMonitor(FluentWindow):
 
             widgets = self.mouse_widgets[key]
 
-            self.place_device_card(
-                key,
-                device.get("status") == "Connected"
-            )
+            connected = device.get("status") == "Connected"
+            address = device.get("address", "--")
+            connection_type = device.get("connection_type", "Bluetooth")
 
-                # Оновлюємо назву
+            battery = device.get("battery")
+            battery = int(battery) if battery is not None else None
+
+            # Сповіщення перевіряємо щоразу: це дешево
+            if battery is not None:
+                self.check_battery_notifications(battery, name)
+
+            self.place_device_card(key, connected)
+
+            # Нічого не змінилося: віджети не чіпаємо.
+            # Час оновлення міняємо лише коли вікно видно.
+            state = (name, connected, address, connection_type, battery, light)
+
+            if self.card_state.get(key) == state:
+
+                if window_visible:
+                    widgets["last_update"].setText(
+                        f"Останнє оновлення: {now}"
+                    )
+
+                continue
+
+            self.card_state[key] = state
+
+            # Назва і тип пристрою
             widgets["name"].setText(name)
 
             device_kind, device_type = detect_device_type(name)
             widgets["type"].setText(device_type)
             self.set_device_icon(widgets["type_icon"], device_kind)
 
-                # Статус пристрою
-            if device.get("status") == "Connected":
+            # Статус пристрою
+            if connected:
 
                 widgets["status"].setText("● Підключено")
                 widgets["status"].setStyleSheet(
@@ -1280,24 +1358,16 @@ class BluetoothMonitor(FluentWindow):
                     f"color: {tc['warning']}; font-size: 11px;"
                 )
 
-                        # Інформація про пристрій
-            address = device.get("address", "--")
-            connection_type = device.get(
-                "connection_type",
-                "Bluetooth"
-            )
-
+            # Інформація про пристрій і час оновлення
             widgets["device_id"].setText(
                 f"{connection_type} • {address}"
             )
-                        # Час останнього оновлення
+
             widgets["last_update"].setText(
                 f"Останнє оновлення: {now}"
             )
 
             # Заряд батареї
-            battery = device.get("battery")
-
             if battery is None:
 
                 widgets["battery_label"].setText("--%")
@@ -1309,17 +1379,7 @@ class BluetoothMonitor(FluentWindow):
 
                 continue
 
-            battery = int(battery)
-
-            self.check_battery_notifications(
-                battery,
-                name
-            )
-
-            widgets["battery_label"].setText(
-                f"{battery}%"
-            )
-
+            widgets["battery_label"].setText(f"{battery}%")
             widgets["battery_bar"].setValue(battery)
 
             # Колір залежно від заряду
@@ -1331,9 +1391,9 @@ class BluetoothMonitor(FluentWindow):
 
             widgets["battery_bar"].setStyleSheet(f"""
                 QProgressBar {{
-                    background-color: {tc['bar_bg']}
+                    background-color: {tc['bar_bg']};
                     border: none;
-                    border-radius: 5px;
+                    border-radius: 2px;
                 }}
 
                 QProgressBar::chunk {{
@@ -1362,6 +1422,15 @@ class BluetoothMonitor(FluentWindow):
 
             battery = int(battery)
 
+            # Значок перемальовуємо лише коли змінився заряд або назва
+            if (
+                self.tray_state.get(key) == (name, battery)
+                and key in self.device_tray_icons
+            ):
+                continue
+
+            self.tray_state[key] = (name, battery)
+
             self.update_device_tray_icon(
                 key,
                 name,
@@ -1377,6 +1446,7 @@ class BluetoothMonitor(FluentWindow):
                 self.device_tray_icons[key].deleteLater()
 
                 del self.device_tray_icons[key]
+                self.tray_state.pop(key, None)
 
     # -------------------------
     # Тестові сповіщення
@@ -1537,6 +1607,12 @@ class BluetoothMonitor(FluentWindow):
     def showEvent(self, event):
         super().showEvent(event)
         QTimer.singleShot(0, self.hide_from_taskbar)
+        QTimer.singleShot(0, self.redraw_last_devices)
+
+    def redraw_last_devices(self):
+        # Поки вікно було сховане, час оновлення не міняли: оновлюємо його зараз
+        if self.last_devices is not None:
+            self.display_windows_devices(self.last_devices)
 
     def show_window(self):
         self.showNormal()
@@ -1734,6 +1810,12 @@ class BluetoothMonitor(FluentWindow):
 
     def show_scan_error(self, error):
 
+        # Зупиняємо анімацію, якщо пошук завершився помилкою
+        self.refresh_icon_timer.stop()
+        self.refresh_angle = 0
+        self.refresh_button.setIcon(QIcon(self.refresh_icon_pixmap))
+        self.scan_button.setEnabled(True)
+
         self.scan_status.setText(
             f"Помилка: {error}"
         )
@@ -1758,7 +1840,7 @@ class BluetoothMonitor(FluentWindow):
 
         # Оновлюємо картки після завершення сканування
         QTimer.singleShot(
-            30000,
+            POLL_INTERVAL_MS,
             self.refresh_windows_devices
         )
 
