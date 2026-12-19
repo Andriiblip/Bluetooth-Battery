@@ -62,6 +62,7 @@ from windows_device_manager import WindowsBluetoothManager
 
 from app_theme import THEMES, battery_color
 from tray_icon import make_tray_icon
+from device_icons import DEFAULT_KIND, detect_device_type, device_pixmap
 from widgets import ToggleSwitch, WindowsMonitorThread
 import startup
 
@@ -624,100 +625,21 @@ class BluetoothMonitor(FluentWindow):
             # Dashboard
             # -------------------------
 
-    def create_device_type_icon(self, kind):
+    def set_device_icon(self, label, kind):
 
-        pixmap = QPixmap(20, 20)
-        pixmap.fill(Qt.GlobalColor.transparent)
+        # Для невідомих пристроїв значок не показуємо
+        if kind == DEFAULT_KIND:
+            label.clear()
+            return
 
-        if not kind:
-            return pixmap
-
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        color = QColor(self.theme_colors()["text"])
-
-        pen = QPen(color)
-        pen.setWidthF(1.5)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-
-        painter.setPen(pen)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-
-        if kind == "mouse":
-            painter.drawRoundedRect(5, 1, 10, 18, 5, 5)
-            painter.drawLine(10, 2, 10, 8)
-
-        elif kind in ("headphones", "headset"):
-            path = QPainterPath()
-            path.moveTo(2, 11)
-            path.cubicTo(2, 5, 5, 2, 10, 2)
-            path.cubicTo(15, 2, 18, 5, 18, 11)
-            painter.drawPath(path)
-
-            painter.drawRoundedRect(1, 10, 5, 7, 2, 2)
-            painter.drawRoundedRect(14, 10, 5, 7, 2, 2)
-
-            if kind == "headset":
-                painter.drawLine(17, 16, 19, 18)
-                painter.drawEllipse(17, 17, 2, 2)
-
-        elif kind == "speaker":
-            painter.drawRoundedRect(5, 1, 10, 18, 2, 2)
-            painter.drawEllipse(8, 3, 4, 4)
-            painter.drawEllipse(7, 9, 6, 6)
-
-        elif kind == "phone":
-            painter.drawRoundedRect(5, 1, 10, 18, 2, 2)
-            painter.drawLine(9, 16, 11, 16)
-
-        elif kind == "keyboard":
-            painter.drawRoundedRect(1, 5, 18, 10, 2, 2)
-
-            for x in (4, 8, 12, 16):
-                painter.drawLine(x, 8, x + 1, 8)
-                painter.drawLine(x, 11, x + 1, 11)
-
-        elif kind == "health":
-            path = QPainterPath()
-            path.moveTo(10, 18)
-            path.cubicTo(8, 16, 2, 12, 2, 7)
-            path.cubicTo(2, 3, 7, 2, 10, 6)
-            path.cubicTo(13, 2, 18, 3, 18, 7)
-            path.cubicTo(18, 12, 12, 16, 10, 18)
-            painter.drawPath(path)
-
-            painter.drawLine(3, 10, 7, 10)
-            painter.drawLine(7, 10, 9, 7)
-            painter.drawLine(9, 7, 11, 13)
-            painter.drawLine(11, 13, 13, 10)
-            painter.drawLine(13, 10, 17, 10)
-
-        elif kind == "combo":
-            painter.drawRoundedRect(1, 9, 13, 8, 2, 2)
-            painter.drawRoundedRect(14, 1, 5, 8, 3, 3)
-            painter.drawLine(16, 2, 16, 4)
-
-        elif kind == "gamepad":
-            path = QPainterPath()
-            path.moveTo(6, 6)
-            path.lineTo(14, 6)
-            path.cubicTo(17, 6, 18, 9, 19, 13)
-            path.cubicTo(20, 17, 17, 19, 14, 16)
-            path.lineTo(6, 16)
-            path.cubicTo(3, 19, 0, 17, 1, 13)
-            path.cubicTo(2, 9, 3, 6, 6, 6)
-            painter.drawPath(path)
-
-            painter.drawLine(5, 9, 5, 14)
-            painter.drawLine(3, 11, 7, 11)
-            painter.drawEllipse(13, 9, 2, 2)
-            painter.drawEllipse(16, 12, 2, 2)
-
-        painter.end()
-
-        return pixmap
+        label.setPixmap(
+            device_pixmap(
+                kind,
+                self.theme_colors()["secondary"],
+                18,
+                self.devicePixelRatioF()
+            )
+        )
 
     def create_mouse_card(self, name):
 
@@ -728,70 +650,7 @@ class BluetoothMonitor(FluentWindow):
         card_layout.setContentsMargins(16, 12, 16, 12)
         card_layout.setSpacing(8)
 
-        lower_name = name.lower()
-
-        if any(word in lower_name for word in (
-            "keyboard mouse", "keyboard+mouse",
-            "keyboard and mouse", "комплект"
-        )):
-            device_type = "Комплект"
-            device_kind = "combo"
-
-        elif any(word in lower_name for word in (
-            "gamepad", "controller", "xbox",
-            "dualshock", "dualsense", "джойстик", "геймпад"
-        )):
-            device_type = "Геймпад"
-            device_kind = "gamepad"
-
-        elif any(word in lower_name for word in (
-            "fitness", "fitbit", "smartwatch",
-            "smart watch", "heart rate",
-            "tracker", "браслет", "годинник"
-        )):
-            device_type = "Фітнес-пристрій"
-            device_kind = "health"
-
-        elif any(word in lower_name for word in (
-            "headset", "гарнітура"
-        )):
-            device_type = "Гарнітура"
-            device_kind = "headset"
-
-        elif any(word in lower_name for word in (
-            "headphone", "earbuds", "earbud",
-            "buds", "airpods", "major", "marshall"
-        )):
-            device_type = "Навушники"
-            device_kind = "headphones"
-
-        elif any(word in lower_name for word in (
-            "speaker", "jbl", "soundbar", "колонка"
-        )):
-            device_type = "Колонка"
-            device_kind = "speaker"
-
-        elif any(word in lower_name for word in (
-            "keyboard", "клавіатура"
-        )):
-            device_type = "Клавіатура"
-            device_kind = "keyboard"
-
-        elif any(word in lower_name for word in (
-            "phone", "iphone", "galaxy", "s24", "pixel"
-        )):
-            device_type = "Телефон"
-            device_kind = "phone"
-
-        elif any(word in lower_name for word in (
-            "mouse", "superfight", "taipan", "миша"
-        )):
-            device_type = "Миша"
-            device_kind = "mouse"
-
-        else:
-            device_type = "Bluetooth-пристрій"
-            device_kind = None
+        device_kind, device_type = detect_device_type(name)
 
         header = QHBoxLayout()
         header.setSpacing(8)
@@ -804,16 +663,13 @@ class BluetoothMonitor(FluentWindow):
         type_label = QLabel(device_type)
         type_label.setObjectName("mutedLabel")
         type_label.setStyleSheet("font-size: 11px;")
+
         type_icon_label = QLabel()
         type_icon_label.setFixedSize(18, 18)
         type_icon_label.setAlignment(
             Qt.AlignmentFlag.AlignCenter
         )
-
-        if device_kind:
-            type_icon_label.setPixmap(
-                self.create_device_type_icon(device_kind)
-    )
+        self.set_device_icon(type_icon_label, device_kind)
 
         status_label = QLabel("Перевірка...")
         status_label.setObjectName("mutedLabel")
@@ -1404,6 +1260,10 @@ class BluetoothMonitor(FluentWindow):
 
                 # Оновлюємо назву
             widgets["name"].setText(name)
+
+            device_kind, device_type = detect_device_type(name)
+            widgets["type"].setText(device_type)
+            self.set_device_icon(widgets["type_icon"], device_kind)
 
                 # Статус пристрою
             if device.get("status") == "Connected":

@@ -42,7 +42,7 @@ class WindowsBluetoothManager:
     # =====================================
 
     async def get_battery_level(self, device_id):
-    
+
 
         device = None
 
@@ -152,7 +152,7 @@ class WindowsBluetoothManager:
                     info.id
                 )
 
-    
+
                 if device is None:
                     continue
 
