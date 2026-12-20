@@ -32,6 +32,12 @@ from widgets import WindowsMonitorThread
 # Більше число дає менше навантаження у фоні, але повільніше оновлення заряду.
 POLL_INTERVAL_MS = 30000
 
+# Якщо одразу після старту підключених пристроїв не знайдено (Bluetooth-стек
+# Windows ще не піднявся), пробуємо ще кілька разів швидше, а не чекаємо
+# повний інтервал POLL_INTERVAL_MS. Як тільки пристрій знайдеться, повертаємось
+# до звичайного інтервалу.
+FAST_POLL_DELAYS_MS = [3000, 6000, 10000]
+
 
 class DevicesPageMixin:
     """Усе, що стосується вкладки "Пристрої"."""
@@ -524,6 +530,17 @@ class DevicesPageMixin:
 
             if key:
                 found_devices[key] = device
+
+        # Якщо одразу після старту підключених пристроїв ще не видно,
+        # пробуємо ще раз швидше, а не чекаємо повний інтервал опитування
+        if found_devices:
+            self.fast_poll_attempts = 0
+        elif self.fast_poll_attempts < len(FAST_POLL_DELAYS_MS):
+
+            delay = FAST_POLL_DELAYS_MS[self.fast_poll_attempts]
+            self.fast_poll_attempts += 1
+
+            QTimer.singleShot(delay, self.refresh_windows_devices)
 
         # Додаємо пристрої, знайдені останнім скануванням
         for address, scanned in self.scanned_devices.items():

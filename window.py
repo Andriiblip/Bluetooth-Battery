@@ -60,6 +60,11 @@ class BluetoothMonitor(
         super().__init__()
         self.force_quit = False
 
+        # Вимикаємо ефект Mica: крізь прозорі місця заголовка (значок,
+        # назва програми) він показує системний напівпрозорий фон,
+        # відмінний від кольору нашої теми
+        self.setMicaEffectEnabled(False)
+
         self.setWindowTitle("Bluetooth Battery")
 
         icon_path = os.path.join(
@@ -138,6 +143,10 @@ class BluetoothMonitor(
         )
         self.refresh_timer.start(POLL_INTERVAL_MS)
 
+        # Лічильник швидких повторних опитувань одразу після старту
+        # (поки Bluetooth-стек Windows ще не піднявся)
+        self.fast_poll_attempts = 0
+
         # Перше оновлення
         self.refresh_windows_devices()
 
@@ -198,9 +207,6 @@ class BluetoothMonitor(
     def is_light_theme(self):
         return self.theme_key() == "light"
 
-    def is_neon_theme(self):
-        return self.theme_key() == "neon"
-
     def wave_palette(self):
         """Назва хвильової палітри для поточної теми, або None, якщо хвиль нема."""
         return self.WAVE_THEMES.get(self.theme_key())
@@ -235,6 +241,12 @@ class BluetoothMonitor(
         selection = c["selection"]
         accent = c["accent"]
         progress_background = c["bar_bg"]
+
+        # FluentWindow сам малює фон найнижчого рівня вікна захардкодженим
+        # сірим (#202020), коли Mica вимкнено. Саме він проступає крізь
+        # прозорі значок і назву програми в заголовку. Підміняємо його на
+        # колір нашої теми, щоб ніде не лишалося чужої плашки
+        self.setCustomBackgroundColor(QColor(background), QColor(background))
 
         # Загальна палітра
         palette = self.palette()
