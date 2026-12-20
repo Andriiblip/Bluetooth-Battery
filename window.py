@@ -62,6 +62,7 @@ from windows_device_manager import WindowsBluetoothManager
 
 from app_theme import THEMES, battery_color
 from tray_icon import make_tray_icon
+from tray_popup import TrayPopup
 from device_icons import DEFAULT_KIND, detect_device_type, device_pixmap
 from widgets import ToggleSwitch, WindowsMonitorThread
 import startup
@@ -147,6 +148,10 @@ class BluetoothMonitor(FluentWindow):
 
         self.tray_menu = tray_menu
         self.apply_tray_menu_theme()
+
+        # Маленьке віконце зі станом пристроїв (ЛКМ по значку в треї)
+        self.tray_popup = TrayPopup()
+        self.tray_popup.open_requested.connect(self.show_window)
         self.tray_icon.activated.connect(self.on_tray_activated)
 
         # Автоматичне оновлення кожні 30 секунд
@@ -447,12 +452,12 @@ class BluetoothMonitor(FluentWindow):
             }}
 
             QScrollArea {{
-                background-color: {background};
+                background-color: transparent;
                 border: none;
             }}
 
             QScrollBar:vertical {{
-                background-color: {background};
+                background-color: transparent;
                 width: 9px;
                 margin: 0;
             }}
@@ -795,6 +800,10 @@ class BluetoothMonitor(FluentWindow):
         self.dashboard_scroll.setFrameShape(QFrame.Shape.NoFrame)
 
         self.dashboard_content = QWidget()
+
+        # Фон не заливаємо: видно фон вікна, як на вкладці "Пошук"
+        self.dashboard_scroll.viewport().setAutoFillBackground(False)
+        self.dashboard_content.setAutoFillBackground(False)
 
         layout = QVBoxLayout(self.dashboard_content)
         layout.setContentsMargins(32, 28, 32, 28)
@@ -1537,8 +1546,69 @@ class BluetoothMonitor(FluentWindow):
                 # Системний трей
                 # -------------------------
 
+    def popup_devices(self):
+
+        # Підключені пристрої з останнього опитування, без повторів
+        devices = {}
+
+        for device in (self.last_devices or []):
+
+            if device.get("status") != "Connected":
+                continue
+
+            key = (
+                device.get("address")
+                or device.get("id")
+                or device.get("name")
+            )
+
+            if not key or key in devices:
+                continue
+
+            name = device.get("name") or "Невідомий пристрій"
+            battery = device.get("battery")
+
+            kind, _ = detect_device_type(name)
+
+            devices[key] = {
+                "name": name,
+                "kind": kind,
+                "battery": int(battery) if battery is not None else None,
+            }
+
+        # Спершу пристрої з відомим зарядом
+        return sorted(
+            devices.values(),
+            key=lambda item: item["battery"] is None
+        )
+
+    def show_tray_popup(self):
+
+        # Клік по значку, коли віконце відкрите, спершу закриває його
+        # (клік повз віконце), тож одразу знову не відкриваємо
+        if self.tray_popup.recently_closed():
+            return
+
+        if self.tray_popup.isVisible():
+            self.tray_popup.hide()
+            return
+
+        app_pixmap = self.app_icon.pixmap(QSize(48, 48))
+        app_pixmap.setDevicePixelRatio(2.0)
+
+        self.tray_popup.show_devices(
+            self.popup_devices(),
+            self.theme_colors(),
+            self.is_light_theme(),
+            app_pixmap
+        )
+
     def on_tray_activated(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self.show_tray_popup()
+
+        elif reason == QSystemTrayIcon.ActivationReason.DoubleClick:
+            self.tray_popup.hide()
             self.show_window()
 
         elif reason == QSystemTrayIcon.ActivationReason.Context:
@@ -1632,6 +1702,8 @@ class BluetoothMonitor(FluentWindow):
 
         # Приховуємо головний значок програми
         self.tray_icon.hide()
+
+        self.tray_popup.hide()
 
         # Закриваємо головне вікно
         self.close()
