@@ -16,18 +16,46 @@ THEMES = {
         "warning": "#E6B84A",
     },
     "light": {
-        "background": "#E8ECE9",
-        "card": "#F0F2F0",
-        "text": "#202824",
-        "secondary": "#58665E",
-        "border": "#AAB5AD",
-        "field_border": "#849188",
-        "hover": "#DDE4DF",
-        "selection": "#C9D9CE",
-        "accent": "#207A57",
-        "bar_bg": "#D5DDD7",
-        "connected": "#1E8A62",
+        "background": "#EEF2F1",
+        "card": "#FFFFFF",
+        "text": "#252D35",
+        "secondary": "#59636D",
+        "border": "#D7E0DC",
+        "field_border": "#BFCDC7",
+        "hover": "#E6ECE9",
+        "selection": "#D2E6DB",
+        "accent": "#087A59",
+        "bar_bg": "#D7DBDA",
+        "connected": "#087A59",
         "warning": "#A87A00",
+    },
+    "neon": {
+        "background": "#000000",
+        "card": "#070B12",
+        "text": "#FFFFFF",
+        "secondary": "#A9B4C4",
+        "border": "#223042",
+        "field_border": "#2F5073",
+        "hover": "#10243A",
+        "selection": "#133257",
+        "accent": "#00C2FF",
+        "bar_bg": "#1B2733",
+        "connected": "#60CCD5",
+        "warning": "#FFB020",
+    },
+    "copper": {
+        "background": "#1E130D",
+        "card": "#23150C",
+        "text": "#FFFFFF",
+        "secondary": "#8C8780",
+        "border": "#382418",
+        "field_border": "#5A2F13",
+        "hover": "#2E1B10",
+        "selection": "#4A2A14",
+        "accent": "#FFA94D",
+        "bar_bg": "#3C3029",
+        "connected": "#5ECF9D",
+        "warning": "#C98A4A",
     },
 }
 
@@ -52,7 +80,7 @@ BATTERY_COLORS_LIGHT = [
 ]
 
 BATTERY_COLOR_UNKNOWN = "#84968E"
-BATTERY_COLOR_UNKNOWN_LIGHT = "#58665E"
+BATTERY_COLOR_UNKNOWN_LIGHT = "#59636D"
 
 
 def battery_color(battery, light=False):
