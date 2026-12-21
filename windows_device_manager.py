@@ -8,7 +8,10 @@ from winrt.windows.devices.bluetooth import (
     BluetoothCacheMode,
 )
 
-from winrt.windows.devices.enumeration import DeviceInformation
+from winrt.windows.devices.enumeration import (
+    DeviceInformation,
+    DeviceInformationKind,
+)
 
 from winrt.windows.devices.bluetooth.genericattributeprofile import (
     GattCommunicationStatus,
@@ -37,6 +40,14 @@ BATTERY_LEVEL_UUID = uuid.UUID(
     "00002a19-0000-1000-8000-00805f9b34fb"
 )
 
+# Заряд, який показують Параметри Windows (DEVPKEY_Bluetooth_Battery).
+# Windows записує його на один із системних вузлів пристрою: у Classic-
+# навушників це вузол «Hands-Free AG», у BLE-пристроїв — вузол самого пристрою.
+WINDOWS_BATTERY_KEY = "{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2"
+
+# Спільний ідентифікатор усіх вузлів одного фізичного пристрою
+CONTAINER_KEY = "System.Devices.Aep.ContainerId"
+
 
 def log(*args):
 
@@ -61,6 +72,95 @@ def normalize_key(value):
         .replace(":", "")
         .replace("-", "")
     )
+
+
+def get_property(properties, key):
+    """Значення властивості пристрою або None."""
+
+    try:
+        if properties.has_key(key):
+            return properties.lookup(key)
+        return None
+
+    except Exception:
+        pass
+
+    try:
+        return properties.get(key)
+
+    except Exception:
+        return None
+
+
+def unbox_number(value):
+    """Число з «запакованого» значення Windows (зазвичай байт 0–100)."""
+
+    if value is None:
+        return None
+
+    try:
+        return int(value)
+
+    except (TypeError, ValueError):
+        pass
+
+    try:
+        import winrt.system as winrt_system
+
+    except ImportError:
+        return None
+
+    for name in (
+        "unbox_uint8", "unbox_int32", "unbox_uint32",
+        "unbox_int16", "unbox_uint16", "unbox_int64",
+    ):
+        unbox = getattr(winrt_system, name, None)
+
+        if unbox is None:
+            continue
+
+        try:
+            return int(unbox(value))
+
+        except Exception:
+            continue
+
+    return None
+
+
+def unbox_guid(value):
+    """Рядок GUID із «запакованого» значення Windows."""
+
+    if value is None:
+        return None
+
+    try:
+        import winrt.system as winrt_system
+
+        value = winrt_system.unbox_guid(value)
+
+    except Exception:
+        pass
+
+    text = str(value).strip("{}")
+
+    try:
+        return str(uuid.UUID(text))
+
+    except ValueError:
+        return None
+
+
+def valid_battery(value):
+    """Заряд як ціле число 0–100 або None."""
+
+    try:
+        value = int(value)
+
+    except (TypeError, ValueError):
+        return None
+
+    return value if 0 <= value <= 100 else None
 
 
 def device_selector(device_class):
@@ -211,6 +311,50 @@ class WindowsBluetoothManager:
                 device.close()
 
     # =====================================
+    # Заряд, який зберігає Windows
+    # =====================================
+
+    async def get_windows_battery(self, info):
+        """Заряд, який показують Параметри Windows.
+
+        info — запис пристрою, знайдений із запитаною властивістю
+        CONTAINER_KEY. Шукаємо всі системні вузли цього пристрою
+        і беремо заряд з того, де він є. Радіообміну з пристроєм немає.
+        """
+
+        container = unbox_guid(
+            get_property(info.properties, CONTAINER_KEY)
+        )
+
+        if container is None:
+            return None
+
+        try:
+            nodes = await DeviceInformation.find_all_async_with_kind_aqs_filter_and_additional_properties(
+                f'System.Devices.ContainerId:="{{{container}}}"',
+                [WINDOWS_BATTERY_KEY],
+                DeviceInformationKind.DEVICE
+            )
+
+        except Exception as error:
+            log("WINDOWS BATTERY ERROR:", repr(error))
+            return None
+
+        for node in nodes:
+
+            battery = valid_battery(
+                unbox_number(
+                    get_property(node.properties, WINDOWS_BATTERY_KEY)
+                )
+            )
+
+            if battery is not None:
+                log("WINDOWS BATTERY:", node.name, battery)
+                return battery
+
+        return None
+
+    # =====================================
     # BLE: пошук пристроїв
     # =====================================
 
@@ -220,8 +364,9 @@ class WindowsBluetoothManager:
 
         selector = device_selector(BluetoothLEDevice)
 
-        device_infos = await DeviceInformation.find_all_async_aqs_filter(
-            selector
+        device_infos = await DeviceInformation.find_all_async_aqs_filter_and_additional_properties(
+            selector,
+            [CONTAINER_KEY]
         )
 
         for info in device_infos:
@@ -252,6 +397,7 @@ class WindowsBluetoothManager:
 
                 battery = None
 
+                # Мишки PG: свіжий заряд напряму з пристрою
                 if device_name in (
                     "PG Superfight",
                     "PG Taipan"
@@ -259,6 +405,10 @@ class WindowsBluetoothManager:
                     battery = await self.get_battery_level(
                         info.id
                     )
+
+                # Інакше — заряд, який зберігає Windows
+                if battery is None:
+                    battery = await self.get_windows_battery(info)
 
                 devices.append({
                     "name": device_name,
@@ -289,8 +439,9 @@ class WindowsBluetoothManager:
 
         selector = device_selector(BluetoothDevice)
 
-        device_infos = await DeviceInformation.find_all_async_aqs_filter(
-            selector
+        device_infos = await DeviceInformation.find_all_async_aqs_filter_and_additional_properties(
+            selector,
+            [CONTAINER_KEY]
         )
 
         log("CLASSIC DEVICES FOUND:", len(device_infos))
@@ -322,10 +473,9 @@ class WindowsBluetoothManager:
                     device.bluetooth_address
                 )
 
-                # Спочатку беремо заряд зі стандартних властивостей Windows
-                battery = info.properties.get(
-                    "System.Devices.BatteryLife"
-                )
+                # Заряд, який навушники передають Windows (його ж показують
+                # Параметри Windows)
+                battery = await self.get_windows_battery(info)
 
                 # Якщо там його немає, пробуємо прочитати через BLE-сервіс
                 if battery is None:
@@ -344,16 +494,7 @@ class WindowsBluetoothManager:
                         ble_device_id
                     )
 
-                if battery is not None:
-
-                    try:
-                        battery = int(battery)
-
-                        if not 0 <= battery <= 100:
-                            battery = None
-
-                    except (ValueError, TypeError):
-                        battery = None
+                battery = valid_battery(battery)
 
                 log("CLASSIC DEVICE:", device_name, device_address, battery)
 

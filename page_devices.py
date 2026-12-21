@@ -5,27 +5,34 @@
 # з його спільним станом (self.settings, self.theme_colors() тощо),
 # тому його методи не викликають напряму — лише через self у BluetoothMonitor.
 
-from datetime import datetime
-
-from PySide6.QtCore import Qt, QTimer, QSize
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QProgressBar,
-    QPushButton,
-    QScrollArea,
     QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
 )
+from qfluentwidgets import (
+    BodyLabel,
+    CaptionLabel,
+    CardWidget,
+    FluentIcon,
+    IconWidget,
+    PillPushButton,
+    PrimaryPushButton,
+    SimpleCardWidget,
+    SmoothScrollArea,
+    StrongBodyLabel,
+    TitleLabel,
+)
 from winotify import Notification, audio
 
-from app_theme import battery_color
+from app_theme import THEMES, battery_color
 from device_icons import DEFAULT_KIND, detect_device_type, device_pixmap
-from tray_icon import make_tray_icon
+from tray_icon import make_tray_icon, taskbar_is_light
 from widgets import WindowsMonitorThread
 
 # Як часто опитувати Windows про пристрої (мілісекунди).
@@ -38,104 +45,188 @@ POLL_INTERVAL_MS = 30000
 # до звичайного інтервалу.
 FAST_POLL_DELAYS_MS = [3000, 6000, 10000]
 
+# Ширина смужки заряду в картці
+CARD_BAR_WIDTH = 180
+
+
+def make_scroll_page(page):
+    """Прозора прокручувана сторінка. Повертає (область, вертикальний layout)."""
+
+    outer = QVBoxLayout(page)
+    outer.setContentsMargins(0, 0, 0, 0)
+
+    scroll = SmoothScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+    content = QWidget()
+    content.setObjectName("pageContent")
+
+    # Фон не заливаємо: під сторінкою видно фон вікна
+    scroll.viewport().setAutoFillBackground(False)
+    content.setAutoFillBackground(False)
+    scroll.viewport().setStyleSheet("background: transparent;")
+
+    layout = QVBoxLayout(content)
+    layout.setContentsMargins(36, 28, 36, 28)
+    layout.setSpacing(16)
+
+    scroll.setWidget(content)
+    outer.addWidget(scroll)
+
+    return scroll, layout
+
+
+# Підписи з другорядним текстом: їм оновлюємо колір при зміні теми
+MUTED_LABELS = []
+
+
+def update_muted_colors(theme_key):
+    """Колір другорядного тексту в підписах бібліотеки.
+
+    Бібліотека знає лише світлий і темний режими, тож відтінок для темного
+    режиму беремо з поточної теми (у мідної він теплий)."""
+
+    dark_key = theme_key if theme_key != "light" else "dark"
+
+    for label in list(MUTED_LABELS):
+        try:
+            label.setTextColor(
+                QColor(THEMES["light"]["secondary"]),
+                QColor(THEMES[dark_key]["secondary"])
+            )
+        except RuntimeError:
+            # Підпис уже видалено разом зі сторінкою
+            MUTED_LABELS.remove(label)
+
+
+def muted(label, size=None):
+    """Другорядний сірий текст. Підписи бібліотеки мають власний колір,
+    тож задаємо його через її ж метод, окремо для світлої й темної теми."""
+
+    label.setTextColor(
+        QColor(THEMES["light"]["secondary"]),
+        QColor(THEMES["dark"]["secondary"])
+    )
+    MUTED_LABELS.append(label)
+
+    if size is not None:
+        font = label.font()
+        font.setPixelSize(size)
+        label.setFont(font)
+
+    return label
+
+
+def page_header(title_text, subtitle_label, button):
+    """Рядок заголовка: назва й підпис ліворуч, кнопка праворуч."""
+
+    row = QHBoxLayout()
+    row.setSpacing(16)
+
+    text = QVBoxLayout()
+    text.setSpacing(2)
+
+    title = TitleLabel(title_text)
+    font = title.font()
+    font.setPixelSize(28)
+    title.setFont(font)
+    text.addWidget(title)
+
+    if subtitle_label is not None:
+        text.addWidget(subtitle_label)
+
+    row.addLayout(text, 1)
+
+    if button is not None:
+        row.addWidget(button, 0, Qt.AlignmentFlag.AlignBottom)
+
+    return row
+
 
 class DevicesPageMixin:
     """Усе, що стосується вкладки "Пристрої"."""
 
     def set_device_icon(self, label, kind):
 
-        # Для невідомих пристроїв значок не показуємо
-        if kind == DEFAULT_KIND:
-            label.clear()
-            return
+        # Коло під значком у кольорах поточної теми
+        label.setStyleSheet(
+            f"background-color: {self.theme_colors()['icon_bg']};"
+            "border-radius: 20px;"
+        )
 
+        # Невідомий пристрій отримує загальний значок Bluetooth
         label.setPixmap(
             device_pixmap(
-                kind,
-                self.theme_colors()["secondary"],
-                18,
+                kind if kind else DEFAULT_KIND,
+                self.theme_colors()["text"],
+                20,
                 self.devicePixelRatioF()
             )
         )
 
     def create_mouse_card(self, name):
 
-        card = QFrame()
+        card = SimpleCardWidget()
         card.setObjectName("deviceCard")
+        card.setMinimumHeight(72)
 
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(16, 12, 16, 12)
-        card_layout.setSpacing(8)
+        row = QHBoxLayout(card)
+        row.setContentsMargins(20, 14, 20, 14)
+        row.setSpacing(16)
 
         device_kind, device_type = detect_device_type(name)
 
-        header = QHBoxLayout()
-        header.setSpacing(8)
-
-        name_label = QLabel(name)
-        name_label.setStyleSheet(
-            "font-size: 14px; font-weight: 600;"
-        )
-
-        type_label = QLabel(device_type)
-        type_label.setObjectName("mutedLabel")
-        type_label.setStyleSheet("font-size: 11px;")
-
+        # Значок пристрою в колі
         type_icon_label = QLabel()
-        type_icon_label.setFixedSize(18, 18)
-        type_icon_label.setAlignment(
-            Qt.AlignmentFlag.AlignCenter
-        )
+        type_icon_label.setObjectName("iconCircle")
+        type_icon_label.setFixedSize(40, 40)
+        type_icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.set_device_icon(type_icon_label, device_kind)
+
+        row.addWidget(type_icon_label)
+
+        # Назва та рядок "Тип · З'єднання · ● Стан"
+        text = QVBoxLayout()
+        text.setSpacing(2)
+
+        name_label = StrongBodyLabel(name)
 
         status_label = QLabel("Перевірка...")
         status_label.setObjectName("mutedLabel")
-        status_label.setStyleSheet("font-size: 11px;")
+        status_label.setTextFormat(Qt.TextFormat.RichText)
+        status_label.setStyleSheet("font-size: 12px;")
+
+        text.addStretch()
+        text.addWidget(name_label)
+        text.addWidget(status_label)
+        text.addStretch()
+
+        row.addLayout(text, 1)
+
+        # Відсоток і смужка заряду
+        battery_box = QVBoxLayout()
+        battery_box.setSpacing(8)
 
         battery_label = QLabel("--%")
-        battery_label.setObjectName("mutedLabel")
-        battery_label.setMinimumWidth(52)
         battery_label.setAlignment(
-            Qt.AlignmentFlag.AlignRight |
-            Qt.AlignmentFlag.AlignVCenter
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
-        battery_label.setStyleSheet(
-            "font-size: 20px; font-weight: 700;"
-        )
-
-        header.addWidget(name_label)
-        header.addWidget(type_label)
-        header.addWidget(type_icon_label)
-        header.addStretch()
-        header.addWidget(status_label)
-        header.addWidget(battery_label)
-
-        card_layout.addLayout(header)
+        battery_label.setStyleSheet("font-size: 20px; font-weight: 600;")
 
         battery_bar = QProgressBar()
         battery_bar.setObjectName("batteryBar")
         battery_bar.setRange(0, 100)
         battery_bar.setValue(0)
         battery_bar.setTextVisible(False)
-        battery_bar.setFixedHeight(4)
+        battery_bar.setFixedSize(CARD_BAR_WIDTH, 4)
 
-        card_layout.addWidget(battery_bar)
+        battery_box.addStretch()
+        battery_box.addWidget(battery_label)
+        battery_box.addWidget(battery_bar)
+        battery_box.addStretch()
 
-        footer = QHBoxLayout()
-
-        device_id_label = QLabel("Bluetooth • Очікування пристрою")
-        device_id_label.setObjectName("mutedLabel")
-        device_id_label.setStyleSheet("font-size: 10px;")
-
-        last_update_label = QLabel("--")
-        last_update_label.setObjectName("mutedLabel")
-        last_update_label.setStyleSheet("font-size: 10px;")
-
-        footer.addWidget(device_id_label)
-        footer.addStretch()
-        footer.addWidget(last_update_label)
-
-        card_layout.addLayout(footer)
+        row.addLayout(battery_box)
 
         return card, {
             "type_icon": type_icon_label,
@@ -143,100 +234,18 @@ class DevicesPageMixin:
             "status": status_label,
             "battery_label": battery_label,
             "battery_bar": battery_bar,
-            "device_id": device_id_label,
-            "last_update": last_update_label,
-            "type": type_label
         }
 
     def init_dashboard(self):
 
-        main_layout = QVBoxLayout(self.dashboard)
-        main_layout.setContentsMargins(0, 0, 0, 0)
+        self.dashboard_scroll, layout = make_scroll_page(self.dashboard)
 
-        self.dashboard_scroll = QScrollArea()
-        self.dashboard_scroll.setWidgetResizable(True)
-        self.dashboard_scroll.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-        )
-        self.dashboard_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        # Час останнього оновлення під заголовком
+        self.windows_status = muted(CaptionLabel(""), 14)
 
-        self.dashboard_content = QWidget()
-
-        # Фон не заливаємо: видно фон вікна, як на вкладці "Пошук"
-        self.dashboard_scroll.viewport().setAutoFillBackground(False)
-        self.dashboard_content.setAutoFillBackground(False)
-
-        layout = QVBoxLayout(self.dashboard_content)
-        layout.setContentsMargins(32, 28, 32, 28)
-        layout.setSpacing(16)
-
-        self.dashboard_scroll.setWidget(self.dashboard_content)
-        main_layout.addWidget(self.dashboard_scroll)
-
-        # Заголовок
-        title = QLabel("Пристрої")
-        title.setObjectName("dashboardTitle")
-        title.setStyleSheet(
-            "font-size: 24px; font-weight: 600;"
-        )
-        layout.addWidget(title)
-
-            # Підключені пристрої: завжди видно
-        connected_title = QLabel("ПІДКЛЮЧЕНІ")
-        connected_title.setObjectName("mutedLabel")
-        connected_title.setStyleSheet("font-size: 11px; font-weight: 600;")
-
-        layout.addWidget(connected_title)
-
-        self.cards_layout = QVBoxLayout()
-        self.cards_layout.setSpacing(10)
-        self.cards_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-        layout.addLayout(self.cards_layout)
-
-        # Не підключені пристрої: можна згорнути
-        self.disconnected_expanded = self.settings.value(
-            "disconnected_expanded", False, type=bool
-        )
-
-        self.disconnected_toggle = QPushButton("▸ Не підключені (0)")
-        self.disconnected_toggle.setCursor(
-            Qt.CursorShape.PointingHandCursor
-        )
-        self.disconnected_toggle.setObjectName("disconnectedToggle")
-        self.disconnected_toggle.clicked.connect(
-            self.toggle_disconnected
-        )
-        layout.addWidget(self.disconnected_toggle)
-
-        self.disconnected_container = QWidget()
-        self.disconnected_layout = QVBoxLayout(
-            self.disconnected_container
-        )
-        self.disconnected_layout.setContentsMargins(0, 0, 0, 0)
-        self.disconnected_layout.setSpacing(10)
-        self.disconnected_layout.setAlignment(
-            Qt.AlignmentFlag.AlignTop
-        )
-        layout.addWidget(self.disconnected_container)
-
-        self.disconnected_toggle.hide()
-        self.disconnected_container.hide()
-
-        self.mouse_widgets = {}
-        self.device_cards = {}
-        self.card_connected = {}
-
-        # Рядок оновлення: кнопка + статус праворуч
-        refresh_row = QHBoxLayout()
-        refresh_row.setSpacing(12)
-
-        self.refresh_button = QPushButton("Оновити")
-        self.refresh_button.setFixedWidth(140)
+        self.refresh_button = PrimaryPushButton("Оновити")
         self.refresh_button.setMinimumHeight(32)
-        self.refresh_button.setIconSize(QSize(18, 18))
-        self.refresh_button.setCursor(
-            Qt.CursorShape.PointingHandCursor
-        )
+        self.refresh_button.setCursor(Qt.CursorShape.PointingHandCursor)
 
         # Анімація значка
         self.refresh_angle = 0
@@ -253,80 +262,121 @@ class DevicesPageMixin:
             self.refresh_now
         )
 
-        # Статус оновлення
-        self.windows_status = QLabel("")
-        self.windows_status.setObjectName("mutedLabel")
-        self.windows_status.setStyleSheet("font-size: 11px;")
-
-        refresh_row.addWidget(self.refresh_button)
-        refresh_row.addWidget(self.windows_status)
-        refresh_row.addStretch()
-
-        layout.addLayout(refresh_row)
-
-
-        # Сповіщення: заголовок і три пороги в один ряд
-        notification_title = QLabel("Сповіщення про заряд")
-        notification_title.setObjectName("notificationTitle")
-        notification_title.setStyleSheet(
-            "font-size: 14px; font-weight: 600;"
+        layout.addLayout(
+            page_header("Пристрої", self.windows_status, self.refresh_button)
         )
-        layout.addWidget(notification_title)
 
-        notify_row = QHBoxLayout()
-        notify_row.setSpacing(24)
+        # Підключені пристрої: завжди видно
+        connected_title = StrongBodyLabel("Підключені")
+        layout.addSpacing(4)
+        layout.addWidget(connected_title)
 
-        self.notify_50_checkbox = QCheckBox("50%")
+        self.cards_layout = QVBoxLayout()
+        self.cards_layout.setSpacing(4)
+        self.cards_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        layout.addLayout(self.cards_layout)
+
+        # Не підключені пристрої: рядок, що розгортає список
+        self.disconnected_expanded = self.settings.value(
+            "disconnected_expanded", False, type=bool
+        )
+
+        self.disconnected_toggle = CardWidget()
+        self.disconnected_toggle.setObjectName("disconnectedToggle")
+        self.disconnected_toggle.setFixedHeight(48)
+        self.disconnected_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        toggle_row = QHBoxLayout(self.disconnected_toggle)
+        toggle_row.setContentsMargins(20, 0, 20, 0)
+        toggle_row.setSpacing(12)
+
+        self.disconnected_arrow = IconWidget(FluentIcon.CHEVRON_RIGHT_MED)
+        self.disconnected_arrow.setFixedSize(12, 12)
+
+        self.disconnected_count = muted(CaptionLabel(""))
+
+        toggle_row.addWidget(self.disconnected_arrow)
+        toggle_row.addWidget(BodyLabel("Не підключені"), 1)
+        toggle_row.addWidget(self.disconnected_count)
+
+        self.disconnected_toggle.clicked.connect(
+            self.toggle_disconnected
+        )
+        layout.addWidget(self.disconnected_toggle)
+
+        self.disconnected_container = QWidget()
+        self.disconnected_layout = QVBoxLayout(
+            self.disconnected_container
+        )
+        self.disconnected_layout.setContentsMargins(0, 0, 0, 0)
+        self.disconnected_layout.setSpacing(4)
+        self.disconnected_layout.setAlignment(
+            Qt.AlignmentFlag.AlignTop
+        )
+        layout.addWidget(self.disconnected_container)
+
+        self.disconnected_toggle.hide()
+        self.disconnected_container.hide()
+
+        self.mouse_widgets = {}
+        self.device_cards = {}
+        self.card_connected = {}
+
+        # Сповіщення про низький заряд: картка з трьома порогами
+        notify_card = SimpleCardWidget()
+        notify_card.setObjectName("notifyCard")
+
+        notify_row = QHBoxLayout(notify_card)
+        notify_row.setContentsMargins(20, 16, 20, 16)
+        notify_row.setSpacing(16)
+
+        bell = IconWidget(FluentIcon.RINGER)
+        bell.setFixedSize(20, 20)
+        notify_row.addWidget(bell)
+
+        notify_text = QVBoxLayout()
+        notify_text.setSpacing(2)
+        notify_text.addWidget(BodyLabel("Сповіщення про низький заряд"))
+
+        notify_hint = muted(CaptionLabel(
+            "Нагадування, коли заряд опускається до порогу"
+        ))
+        notify_text.addWidget(notify_hint)
+
+        notify_row.addLayout(notify_text, 1)
+
+        # Пороги — кнопки-перемикачі; інтерфейс такий самий, як у чекбокса
+        # (isChecked/setChecked/toggled), тож решта коду не змінилась
+        self.notify_50_checkbox = PillPushButton("50%")
         self.notify_50_checkbox.setToolTip("Заряд знижується")
 
-        self.notify_20_checkbox = QCheckBox("20%")
+        self.notify_20_checkbox = PillPushButton("20%")
         self.notify_20_checkbox.setToolTip("Низький заряд")
 
-        self.notify_10_checkbox = QCheckBox("10%")
+        self.notify_10_checkbox = PillPushButton("10%")
         self.notify_10_checkbox.setToolTip("Критичний заряд")
 
-        self.notify_50_checkbox.setChecked(
-            self.settings.value(
-                "notifications/50", True, type=bool
+        for level, button in (
+            (50, self.notify_50_checkbox),
+            (20, self.notify_20_checkbox),
+            (10, self.notify_10_checkbox),
+        ):
+            button.setCheckable(True)
+            button.setChecked(
+                self.settings.value(
+                    f"notifications/{level}", True, type=bool
+                )
             )
-        )
-
-        self.notify_20_checkbox.setChecked(
-            self.settings.value(
-                "notifications/20", True, type=bool
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.toggled.connect(
+                lambda checked, level=level: self.settings.setValue(
+                    f"notifications/{level}", checked
+                )
             )
-        )
+            notify_row.addWidget(button)
 
-        self.notify_10_checkbox.setChecked(
-            self.settings.value(
-                "notifications/10", True, type=bool
-            )
-        )
-
-        notify_row.addWidget(self.notify_50_checkbox)
-        notify_row.addWidget(self.notify_20_checkbox)
-        notify_row.addWidget(self.notify_10_checkbox)
-        notify_row.addStretch()
-
-        layout.addLayout(notify_row)
-
-        self.notify_50_checkbox.toggled.connect(
-            lambda checked: self.settings.setValue(
-                "notifications/50", checked
-            )
-        )
-
-        self.notify_20_checkbox.toggled.connect(
-            lambda checked: self.settings.setValue(
-                "notifications/20", checked
-            )
-        )
-
-        self.notify_10_checkbox.toggled.connect(
-            lambda checked: self.settings.setValue(
-                "notifications/10", checked
-            )
-        )
+        layout.addSpacing(4)
+        layout.addWidget(notify_card)
 
         layout.addStretch()
 
@@ -338,8 +388,9 @@ class DevicesPageMixin:
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        pen = QPen(QColor(self.theme_colors()["accent"]))
-        pen.setWidthF(2.4)
+        # Колір тексту на акцентній кнопці
+        pen = QPen(QColor(self.theme_colors()["accent_text"]))
+        pen.setWidthF(2.6)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
 
@@ -437,10 +488,10 @@ class DevicesPageMixin:
 
         self.monitor_thread = None
 
-    def update_device_tray_icon(self, key, name, battery):
+    def update_device_tray_icon(self, key, name, battery, light_taskbar=None):
 
         # Іконка одразу в кількох розмірах: Windows візьме потрібний під свій DPI
-        icon = make_tray_icon(battery)
+        icon = make_tray_icon(battery, light_taskbar)
 
         if key not in self.device_tray_icons:
             self.device_tray_icons[key] = QSystemTrayIcon(self)
@@ -481,11 +532,13 @@ class DevicesPageMixin:
             if not is_connected
         )
 
-        arrow = "▾" if self.disconnected_expanded else "▸"
-
-        self.disconnected_toggle.setText(
-            f"{arrow} Не підключені ({count})"
+        self.disconnected_arrow.setIcon(
+            FluentIcon.CHEVRON_DOWN_MED if self.disconnected_expanded
+            else FluentIcon.CHEVRON_RIGHT_MED
         )
+
+        self.disconnected_count.setText(device_count_text(count))
+
         self.disconnected_toggle.setVisible(count > 0)
         self.disconnected_container.setVisible(
             count > 0 and self.disconnected_expanded
@@ -508,11 +561,11 @@ class DevicesPageMixin:
         # коли його відкриють, не опитуючи Windows ще раз
         self.last_devices = devices
 
-        now = datetime.now().strftime("%H:%M:%S")
+        self.mark_updated()
+        self.windows_status.setText(self.last_update_text)
+
         theme_key = self.theme_key()
         tc = self.theme_colors()
-        light = self.is_light_theme()
-        window_visible = self.isVisible()
 
         # Підключені пристрої
         found_devices = {}
@@ -589,10 +642,9 @@ class DevicesPageMixin:
                     self.device_status = widgets["status"]
                     self.battery_label = widgets["battery_label"]
                     self.battery_bar = widgets["battery_bar"]
-                    self.device_id_label = widgets["device_id"]
-                    self.last_update_label = widgets["last_update"]
 
             widgets = self.mouse_widgets[key]
+            card = self.device_cards[key]
 
             connected = device.get("status") == "Connected"
             address = device.get("address", "--")
@@ -607,53 +659,40 @@ class DevicesPageMixin:
 
             self.place_device_card(key, connected)
 
-            # Нічого не змінилося: віджети не чіпаємо.
-            # Час оновлення міняємо лише коли вікно видно.
+            # Нічого не змінилося: віджети не чіпаємо
             state = (
                 name, connected, address, connection_type,
                 battery, theme_key,
             )
 
             if self.card_state.get(key) == state:
-
-                if window_visible:
-                    widgets["last_update"].setText(
-                        f"Останнє оновлення: {now}"
-                    )
-
                 continue
 
             self.card_state[key] = state
 
-            # Назва і тип пристрою
+            # Назва, тип і значок пристрою
             widgets["name"].setText(name)
 
             device_kind, device_type = detect_device_type(name)
-            widgets["type"].setText(device_type)
             self.set_device_icon(widgets["type_icon"], device_kind)
 
-            # Статус пристрою
+            # Адреса — у підказці при наведенні на картку
+            card.setToolTip(f"{connection_type} • {address}")
+
+            # Рядок "Тип · З'єднання · ● Стан"
             if connected:
-
-                widgets["status"].setText("● Підключено")
-                widgets["status"].setStyleSheet(
-                    f"color: {tc['connected']}; font-size: 11px;"
-                )
-
+                dot_color = tc["connected"]
+                state_text = "Підключено"
             else:
+                dot_color = tc["secondary"]
+                state_text = "Не підключено"
 
-                widgets["status"].setText("● Не підключено")
-                widgets["status"].setStyleSheet(
-                    f"color: {tc['warning']}; font-size: 11px;"
-                )
-
-            # Інформація про пристрій і час оновлення
-            widgets["device_id"].setText(
-                f"{connection_type} • {address}"
+            widgets["status"].setText(
+                f"{device_type} · {connection_type} · "
+                f"<span style='color: {dot_color};'>●</span> {state_text}"
             )
-
-            widgets["last_update"].setText(
-                f"Останнє оновлення: {now}"
+            widgets["status"].setStyleSheet(
+                f"color: {tc['secondary']}; font-size: 12px;"
             )
 
             # Заряд батареї
@@ -663,7 +702,7 @@ class DevicesPageMixin:
                 widgets["battery_bar"].setValue(0)
 
                 widgets["battery_label"].setStyleSheet(
-                    f"font-size: 20px; font-weight: 700; color: {tc['secondary']};"
+                    f"font-size: 20px; font-weight: 600; color: {tc['secondary']};"
                 )
 
                 continue
@@ -672,10 +711,10 @@ class DevicesPageMixin:
             widgets["battery_bar"].setValue(battery)
 
             # Колір залежно від заряду
-            color = battery_color(battery, light)
+            color = battery_color(battery, theme_key)
 
             widgets["battery_label"].setStyleSheet(
-                f"font-size: 20px; font-weight: 700; color: {color};"
+                f"font-size: 20px; font-weight: 600; color: {color};"
             )
 
             widgets["battery_bar"].setStyleSheet(f"""
@@ -695,6 +734,10 @@ class DevicesPageMixin:
         self.update_disconnected_section()
         connected_keys = set()
 
+        # Цифри в треї мають бути видні на панелі задач Windows,
+        # тож їхній колір залежить від теми самої Windows, а не програми
+        light_taskbar = taskbar_is_light()
+
         for key, device in found_devices.items():
 
             battery = device.get("battery")
@@ -711,19 +754,23 @@ class DevicesPageMixin:
 
             battery = int(battery)
 
-            # Значок перемальовуємо лише коли змінився заряд або назва
+            # Значок перемальовуємо лише коли змінився заряд, назва
+            # або тема панелі задач
+            tray_key = (name, battery, light_taskbar)
+
             if (
-                self.tray_state.get(key) == (name, battery)
+                self.tray_state.get(key) == tray_key
                 and key in self.device_tray_icons
             ):
                 continue
 
-            self.tray_state[key] = (name, battery)
+            self.tray_state[key] = tray_key
 
             self.update_device_tray_icon(
                 key,
                 name,
-                battery
+                battery,
+                light_taskbar
             )
 
         # Видаляємо значки відключених пристроїв
@@ -743,24 +790,6 @@ class DevicesPageMixin:
             f"Помилка Windows: {error}"
         )
 
-    def test_notifications(self):
-
-        level = self.test_notification_level.currentIndex()
-
-        if level == 0:
-            title = "Тест: заряд 50%"
-            message = "PG Superfight: залишилося 50% заряду."
-
-        elif level == 1:
-            title = "Тест: заряд 20%"
-            message = "PG Superfight: залишилося 20% заряду."
-
-        else:
-            title = "Тест: заряд 10%"
-            message = "PG Superfight: критичний рівень заряду!"
-
-        self.show_test_toast(title, message)
-
     def show_test_toast(self, title, message):
 
         toast = Notification(
@@ -776,44 +805,62 @@ class DevicesPageMixin:
 
         battery_level = int(battery)
 
+        # Від вищого порогу до нижчого: (поріг, перемикач, заголовок)
         thresholds = [
-            (
-                50,
-                self.notify_50_checkbox,
-                "Заряд знижується",
-                f"{device_name}: залишилося 50% заряду."
-            ),
-            (
-                20,
-                self.notify_20_checkbox,
-                "Низький заряд",
-                f"{device_name}: залишилося 20% заряду."
-            ),
-            (
-                10,
-                self.notify_10_checkbox,
-                "Критичний заряд",
-                f"{device_name}: залишилося 10% заряду!"
-            )
+            (50, self.notify_50_checkbox, "Заряд знижується"),
+            (20, self.notify_20_checkbox, "Низький заряд"),
+            (10, self.notify_10_checkbox, "Критичний заряд"),
         ]
 
         if not hasattr(self, "notified_thresholds"):
             self.notified_thresholds = set()
 
-        for threshold, checkbox, title, message in thresholds:
+        # Пороги, які заряд щойно перетнув і про які ще не повідомляли
+        crossed = []
+
+        for threshold, checkbox, title in thresholds:
 
             notification_key = (device_name, threshold)
 
-            if (
-                battery_level <= threshold
-                and notification_key not in self.notified_thresholds
-                and checkbox.isChecked()
-            ):
-
-                self.show_test_toast(title, message)
-
-                self.notified_thresholds.add(notification_key)
-
-            elif battery_level > threshold:
-
+            if battery_level > threshold:
+                # Заряд знову вищий за поріг (зарядили): можна повідомити ще раз
                 self.notified_thresholds.discard(notification_key)
+                continue
+
+            if notification_key in self.notified_thresholds:
+                continue
+
+            # Позначаємо навіть вимкнений поріг: щоб, увімкнувши його пізніше,
+            # не отримати застаріле сповіщення
+            self.notified_thresholds.add(notification_key)
+
+            if checkbox.isChecked():
+                crossed.append((threshold, title))
+
+        if not crossed:
+            return
+
+        # Одне сповіщення про найнижчий перетнутий поріг, з фактичним зарядом.
+        # Наприклад, якщо програма стартувала при 15%, буде лише «Низький заряд»,
+        # а не два сповіщення поспіль
+        threshold, title = min(crossed)
+
+        ending = "!" if threshold <= 10 else "."
+
+        self.show_test_toast(
+            title,
+            f"{device_name}: залишилося {battery_level}% заряду{ending}"
+        )
+
+
+def device_count_text(count):
+    """"1 пристрій", "2 пристрої", "5 пристроїв"."""
+
+    if count % 10 == 1 and count % 100 != 11:
+        word = "пристрій"
+    elif count % 10 in (2, 3, 4) and count % 100 not in (12, 13, 14):
+        word = "пристрої"
+    else:
+        word = "пристроїв"
+
+    return f"{count} {word}"

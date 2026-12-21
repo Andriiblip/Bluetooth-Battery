@@ -1,17 +1,50 @@
-# Вкладка "Налаштування": автозапуск разом із Windows і вибір теми.
+# Вкладка "Налаштування": тема оформлення й автозапуск разом із Windows.
 #
 # SettingsPageMixin підмішується в BluetoothMonitor (window.py).
 
-from PySide6.QtWidgets import (
-    QComboBox,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QVBoxLayout,
+from PySide6.QtWidgets import QVBoxLayout
+
+from qfluentwidgets import (
+    ComboBox,
+    FluentIcon,
+    IndicatorPosition,
+    SettingCard,
+    StrongBodyLabel,
+    SwitchButton,
 )
 
 import startup
-from widgets import ToggleSwitch
+from page_devices import make_scroll_page, page_header
+
+
+class ThemedComboBox(ComboBox):
+    """Випадний список, чий список вибору фарбується кольорами теми.
+
+    Бібліотека створює список заново при кожному відкритті, тож фарбуємо
+    його саме тоді (у мідній темі він інакше був би темним)."""
+
+    def __init__(self, style_menu, parent=None):
+        super().__init__(parent)
+        self._style_menu = style_menu
+
+    def _createComboMenu(self):
+        menu = super()._createComboMenu()
+        self._style_menu(menu)
+        return menu
+
+
+def settings_group(title, cards):
+    """Заголовок групи й картки під ним, як у Параметрах Windows 11."""
+
+    group = QVBoxLayout()
+    group.setSpacing(6)
+
+    group.addWidget(StrongBodyLabel(title))
+
+    for card in cards:
+        group.addWidget(card)
+
+    return group
 
 
 class SettingsPageMixin:
@@ -19,143 +52,63 @@ class SettingsPageMixin:
 
     def init_settings_page(self):
 
-        layout = QVBoxLayout(self.settings_page)
-        layout.setContentsMargins(35, 30, 35, 30)
+        self.settings_scroll, layout = make_scroll_page(self.settings_page)
         layout.setSpacing(20)
 
-        title = QLabel("Налаштування")
-        title.setStyleSheet(
-            "font-size: 30px; font-weight: 600;"
-        )
-
-        subtitle = QLabel(
-            "Налаштуйте параметри програми"
-        )
-        subtitle.setStyleSheet(
-            "color: #999999; font-size: 14px;"
-        )
-
-        layout.addWidget(title)
-        layout.addWidget(subtitle)
+        layout.addLayout(page_header("Налаштування", None, None))
 
         # -------------------------
-        # Автозапуск Windows
+        # Оформлення
         # -------------------------
 
-        startup_title = QLabel("Автозапуск")
-        startup_title.setStyleSheet(
-            "font-size: 19px; font-weight: 600;"
+        theme_card = SettingCard(
+            FluentIcon.PALETTE,
+            "Тема програми",
+            "Світла, темна або мідна"
         )
 
-        layout.addWidget(startup_title)
-
-        startup_card = QFrame()
-        startup_card.setObjectName("settingsCard")
-
-
-        startup_row = QHBoxLayout(startup_card)
-        startup_row.setContentsMargins(20, 18, 20, 18)
-        startup_row.setSpacing(15)
-
-        startup_text = QVBoxLayout()
-
-        startup_name = QLabel("Запускати разом із Windows")
-        startup_name.setStyleSheet(
-            "font-size: 15px; font-weight: 600;"
+        self.theme_combo = ThemedComboBox(self.style_menu)
+        self.theme_combo.addItems(["Темна", "Світла", "Мідна"])
+        self.theme_combo.setMinimumWidth(180)
+        self.theme_combo.setCurrentText(
+            self.settings.value("theme", "Темна")
         )
-
-        startup_description = QLabel(
-            "Автоматично запускати програму під час запуску Windows."
-        )
-        startup_description.setStyleSheet(
-            "color: #999999; font-size: 12px;"
-        )
-        startup_description.setWordWrap(True)
-
-        startup_text.addWidget(startup_name)
-        startup_text.addWidget(startup_description)
-
-        startup_row.addLayout(startup_text)
-        startup_row.addStretch()
-
-        self.startup_checkbox = ToggleSwitch()
-        self.startup_checkbox.setStyleSheet("""
-            QCheckBox {
-            spacing: 8px;
-            }
-
-            QCheckBox::indicator {
-            width: 42px;
-            height: 22px;
-            }
-            """)
-
-        self.startup_checkbox.setChecked(
-        self.is_startup_enabled()
-        )
-
-        self.startup_checkbox.toggled.connect(
-        self.toggle_startup
-        )
-
-        startup_row.addWidget(self.startup_checkbox)
-
-        layout.addWidget(startup_card)
-
-                # -------------------------
-        # Тема оформлення
-        # -------------------------
-
-        theme_title = QLabel("Тема оформлення")
-        theme_title.setStyleSheet(
-            "font-size: 19px; font-weight: 600;"
-        )
-
-        layout.addWidget(theme_title)
-
-        theme_card = QFrame()
-        theme_card.setObjectName("themeCard")
-
-
-        theme_row = QHBoxLayout(theme_card)
-        theme_row.setContentsMargins(20, 18, 20, 18)
-        theme_row.setSpacing(15)
-
-        theme_text = QVBoxLayout()
-
-        theme_name = QLabel("Оформлення програми")
-        theme_name.setStyleSheet(
-            "font-size: 15px; font-weight: 600;"
-        )
-
-        theme_description = QLabel(
-            "Виберіть світлу або темну тему інтерфейсу."
-        )
-        theme_description.setStyleSheet(
-            "color: #999999; font-size: 12px;"
-        )
-
-        theme_text.addWidget(theme_name)
-        theme_text.addWidget(theme_description)
-
-        theme_row.addLayout(theme_text)
-        theme_row.addStretch()
-
-        self.theme_combo = QComboBox()
-        self.theme_combo.addItems(["Темна", "Світла", "Неон", "Мідна"])
-        self.theme_combo.setFixedWidth(130)
-        self.theme_combo.setFixedHeight(35)
-
-        saved_theme = self.settings.value("theme", "Темна")
-        self.theme_combo.setCurrentText(saved_theme)
-
         self.theme_combo.currentTextChanged.connect(
             self.apply_theme
         )
 
-        theme_row.addWidget(self.theme_combo)
+        theme_card.hBoxLayout.addWidget(self.theme_combo)
+        theme_card.hBoxLayout.addSpacing(16)
 
-        layout.addWidget(theme_card)
+        layout.addLayout(settings_group("Оформлення", [theme_card]))
+
+        # -------------------------
+        # Запуск
+        # -------------------------
+
+        startup_card = SettingCard(
+            FluentIcon.POWER_BUTTON,
+            "Запускати разом із Windows",
+            "Програма стартує після входу в систему"
+        )
+
+        # Підпис «Увімкнено/Вимкнено» ліворуч від перемикача, як у Windows 11
+        self.startup_checkbox = SwitchButton(
+            indicatorPos=IndicatorPosition.RIGHT
+        )
+        self.startup_checkbox.setOnText("Увімкнено")
+        self.startup_checkbox.setOffText("Вимкнено")
+        self.startup_checkbox.setChecked(
+            self.is_startup_enabled()
+        )
+        self.startup_checkbox.checkedChanged.connect(
+            self.toggle_startup
+        )
+
+        startup_card.hBoxLayout.addWidget(self.startup_checkbox)
+        startup_card.hBoxLayout.addSpacing(16)
+
+        layout.addLayout(settings_group("Запуск", [startup_card]))
 
         layout.addStretch()
 
@@ -169,9 +122,3 @@ class SettingsPageMixin:
             self.startup_checkbox.blockSignals(True)
             self.startup_checkbox.setChecked(not enabled)
             self.startup_checkbox.blockSignals(False)
-
-    def show_settings_message(self):
-
-        self.windows_status.setText(
-            "Ця функція з’явиться в наступному оновленні."
-        )

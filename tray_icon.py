@@ -1,42 +1,81 @@
-# Малювання значка заряду для системного трею.
+# Малювання значка заряду для системного трею:
+# цифри заряду, а під ними тонка смужка рівня кольором стану.
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import (
     QColor,
     QFont,
     QIcon,
     QPainter,
     QPainterPath,
-    QPen,
     QPixmap,
     QTransform,
 )
 
-from app_theme import battery_color
+from app_theme import CRITICAL_LEVEL, battery_color
+
+try:
+    import winreg
+except ImportError:
+    winreg = None
 
 # Шрифти за пріоритетом: перший знайдений у системі буде використаний
-TRAY_FONT_FAMILIES = ["Arial Rounded MT Bold", "Segoe UI", "Arial"]
+TRAY_FONT_FAMILIES = ["Segoe UI Variable Display", "Segoe UI", "Arial"]
 
 # Товщина шрифту: QFont.Weight.Normal, Medium, DemiBold, Bold, Black
-TRAY_FONT_WEIGHT = QFont.Weight.DemiBold
-
-# Округла обводка навколо цифр (частка від розміру іконки).
-# 0 = без обводки, більше = товщі й більш заокруглені цифри
-TRAY_OUTLINE = 0
+TRAY_FONT_WEIGHT = QFont.Weight.Bold
 
 # Наскільки цифри можна витягувати вгору відносно ширини
 TRAY_MAX_STRETCH = 1
 
+# Смужка рівня під цифрами: висота й відступ від цифр (частки розміру значка)
+TRAY_BAR_HEIGHT = 0.14
+TRAY_BAR_GAP = 0.08
+
 # Розміри, в яких збирається значок: Windows візьме потрібний під свій DPI
 TRAY_ICON_SIZES = (16, 20, 24, 32, 48, 64)
 
+# Колір цифр на темній і світлій панелі задач
+DIGITS_ON_DARK = "#FFFFFF"
+DIGITS_ON_LIGHT = "#1A1A1A"
 
-def build_battery_pixmap(battery, size):
+# Фон порожньої частини смужки
+TRACK_ON_DARK = QColor(255, 255, 255, 60)
+TRACK_ON_LIGHT = QColor(0, 0, 0, 45)
+
+
+def taskbar_is_light():
+    """Чи світла зараз панель задач Windows (налаштування «Режим Windows»)."""
+
+    if winreg is None:
+        return False
+
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+        ) as key:
+            value, _ = winreg.QueryValueEx(key, "SystemUsesLightTheme")
+            return bool(value)
+
+    except OSError:
+        return False
+
+
+def build_battery_pixmap(battery, size, light_taskbar=False):
 
     pixmap = QPixmap(size, size)
     pixmap.fill(Qt.GlobalColor.transparent)
 
-    color = QColor(battery_color(battery))
+    # Кольори стану беремо ті самі, що й у вікні програми
+    level_color = QColor(battery_color(battery, light_taskbar))
+
+    if battery is not None and battery < CRITICAL_LEVEL:
+        digits_color = level_color
+    else:
+        digits_color = QColor(
+            DIGITS_ON_LIGHT if light_taskbar else DIGITS_ON_DARK
+        )
 
     text = str(min(battery, 100)) if battery is not None else "--"
 
@@ -45,21 +84,31 @@ def build_battery_pixmap(battery, size):
     font.setWeight(TRAY_FONT_WEIGHT)
     font.setPixelSize(100)
 
+    # Смужка внизу значка
+    bar_height = max(2.0, round(size * TRAY_BAR_HEIGHT))
+    bar_gap = max(1.0, round(size * TRAY_BAR_GAP))
+    bar_width = size * 0.86
+    bar_rect = QRectF(
+        (size - bar_width) / 2,
+        size - bar_height,
+        bar_width,
+        bar_height
+    )
+
     # Цифри як контур: межа точно по цифрах, без порожніх полів шрифту
     path = QPainterPath()
     path.addText(0, 0, font, text)
     rect = path.boundingRect()
 
-    outline = size * TRAY_OUTLINE
-    margin = size * 0.02 + outline / 2
-    target = size - 2 * margin
+    digits_height = size - bar_height - bar_gap
+    target_width = size * 0.98
 
-    sx = target / rect.width()
-    sy = min(target / rect.height(), sx * TRAY_MAX_STRETCH)
+    sx = target_width / rect.width()
+    sy = min(digits_height / rect.height(), sx * TRAY_MAX_STRETCH)
 
-    # Центруємо по обох осях
+    # Цифри по центру горизонтально й притиснуті до смужки
     ox = (size - rect.width() * sx) / 2
-    oy = (size - rect.height() * sy) / 2
+    oy = digits_height - rect.height() * sy
 
     transform = QTransform()
     transform.translate(ox, oy)
@@ -68,30 +117,37 @@ def build_battery_pixmap(battery, size):
 
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(Qt.PenStyle.NoPen)
 
-    if outline > 0:
-        pen = QPen(
-            color,
-            outline,
-            Qt.PenStyle.SolidLine,
-            Qt.PenCapStyle.RoundCap,
-            Qt.PenJoinStyle.RoundJoin,
-        )
-        painter.setPen(pen)
-    else:
-        painter.setPen(Qt.PenStyle.NoPen)
-
-    painter.setBrush(color)
+    painter.setBrush(digits_color)
     painter.drawPath(transform.map(path))
+
+    # Смужка: трек і заповнена частина
+    radius = bar_height / 2
+
+    painter.setBrush(TRACK_ON_LIGHT if light_taskbar else TRACK_ON_DARK)
+    painter.drawRoundedRect(bar_rect, radius, radius)
+
+    if battery is not None and battery > 0:
+        filled = QRectF(bar_rect)
+        filled.setWidth(max(bar_height, bar_width * min(battery, 100) / 100))
+
+        painter.setBrush(level_color)
+        painter.drawRoundedRect(filled, radius, radius)
+
     painter.end()
 
     return pixmap
 
 
-def make_tray_icon(battery):
+def make_tray_icon(battery, light_taskbar=None):
+
+    if light_taskbar is None:
+        light_taskbar = taskbar_is_light()
+
     icon = QIcon()
 
     for size in TRAY_ICON_SIZES:
-        icon.addPixmap(build_battery_pixmap(battery, size))
+        icon.addPixmap(build_battery_pixmap(battery, size, light_taskbar))
 
     return icon

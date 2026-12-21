@@ -1,11 +1,13 @@
 import os
+import sys
 import ctypes
 import win32gui
 import win32con
 
+from datetime import datetime
+
 from PySide6.QtWidgets import (
     QApplication,
-    QMenu,
     QSystemTrayIcon,
     QWidget,
 )
@@ -18,27 +20,30 @@ from PySide6.QtCore import (
 )
 
 from PySide6.QtGui import (
+    QColor,
     QCursor,
     QGuiApplication,
     QIcon,
-    QColor,
-    QPalette,
 )
 
 from qfluentwidgets import (
+    Action,
     FluentWindow,
     FluentIcon,
+    MenuAnimationType,
     NavigationItemPosition,
+    RoundMenu,
     Theme,
+    setCustomStyleSheet,
     setTheme,
+    setThemeColor,
 )
 
-from app_theme import THEMES
+from app_theme import ACCENT_COLOR, GLASS_OPACITY, THEME_ACCENTS, THEMES
 from device_icons import detect_device_type
 from tray_popup import TrayPopup
-from neon_background import ThemedPage
 
-from page_devices import DevicesPageMixin, POLL_INTERVAL_MS
+from page_devices import DevicesPageMixin, POLL_INTERVAL_MS, update_muted_colors
 from page_search import SearchPageMixin
 from page_settings import SettingsPageMixin
 
@@ -47,6 +52,28 @@ ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
 )
 
 setTheme(Theme.DARK)
+setThemeColor(ACCENT_COLOR)
+
+# Атрибут Windows 11, що задає системний фон вікна (1 — без фону)
+DWMWA_SYSTEMBACKDROP_TYPE = 38
+
+
+def glass_supported():
+    """Чи вміє система напівпрозоре розмите скло (Windows 10 1803 і новіші)."""
+
+    return (
+        sys.platform == "win32"
+        and sys.getwindowsversion().build >= 17134
+    )
+
+
+# Назви тем у налаштуваннях -> ключі THEMES
+THEME_KEYS = {
+    "Темна": "dark",
+    "Світла": "light",
+    "Мідна": "copper",
+}
+DEFAULT_THEME = "Темна"
 
 
 class BluetoothMonitor(
@@ -60,10 +87,8 @@ class BluetoothMonitor(
         super().__init__()
         self.force_quit = False
 
-        # Вимикаємо ефект Mica: крізь прозорі місця заголовка (значок,
-        # назва програми) він показує системний напівпрозорий фон,
-        # відмінний від кольору нашої теми
-        self.setMicaEffectEnabled(False)
+        # Прозорість вікна (Mica) у Windows 11 FluentWindow вмикає сам.
+        # У Windows 10 замість неї буде суцільний фон теми.
 
         self.setWindowTitle("Bluetooth Battery")
 
@@ -74,7 +99,8 @@ class BluetoothMonitor(
 
         self.app_icon = QIcon(icon_path)
         self.setWindowIcon(self.app_icon)
-        self.titleBar.hBoxLayout.insertSpacing(1, 6)
+        self.titleBar.hBoxLayout.insertSpacing(1, 12)
+        self.titleBar.hBoxLayout.setContentsMargins(16, 0, 0, 0)
 
         self.resize(1100, 750)
 
@@ -84,6 +110,8 @@ class BluetoothMonitor(
 
         # Кеші: щоб не перемальовувати те, що не змінилося
         self.last_devices = None
+        self.last_scan_devices = None
+        self.last_update_text = ""
         self.card_state = {}
         self.tray_state = {}
         self.monitor_thread = None
@@ -93,22 +121,28 @@ class BluetoothMonitor(
             "BluetoothDeviceMonitor",
             "BluetoothDeviceMonitor"
         )
-        saved_theme = self.settings.value(
-            "theme",
-            "Темна"
-        )
 
-        if saved_theme == "Світла":
-            setTheme(Theme.LIGHT)
-        else:
-            setTheme(Theme.DARK)
+        # Тема "Неон" прибрана: збережену стару тему міняємо на темну
+        if self.settings.value("theme", DEFAULT_THEME) not in THEME_KEYS:
+            self.settings.setValue("theme", DEFAULT_THEME)
+
+        self.set_library_theme(self.theme_key())
 
         # Спочатку створюємо всі сторінки та їхні віджети.
         # Лише після цього можна запускати оновлення пристроїв.
         self.init_interfaces()
 
-        # Прибираємо кнопку "Назад" з панелі навігації
-        self.navigationInterface.setReturnButtonVisible(False)
+        # Ліва панель завжди розгорнута, як у Параметрах Windows 11
+        nav = self.navigationInterface
+        nav.setReturnButtonVisible(False)
+        nav.setExpandWidth(220)
+        nav.setMinimumExpandWidth(700)
+        nav.setCollapsible(False)
+        nav.setMenuButtonVisible(False)
+
+        # Без кнопки меню пункти піднялися б під заголовок вікна:
+        # лишаємо над ними порожнє місце такої ж висоти
+        nav.panel.topLayout.insertSpacing(0, 40)
 
         # Окремі значки системного трею для пристроїв
         self.device_tray_icons = {}
@@ -118,22 +152,25 @@ class BluetoothMonitor(
 
         self.tray_icon.setIcon(self.app_icon)
 
-        tray_menu = QMenu(self)
+        # Контекстне меню в стилі Windows 11 (тема підхоплюється сама)
+        self.tray_menu = RoundMenu(parent=self)
 
-        open_action = tray_menu.addAction("Відкрити")
+        open_action = Action(FluentIcon.HOME, "Відкрити")
         open_action.triggered.connect(self.show_window)
 
-        tray_menu.addSeparator()
-
-        exit_action = tray_menu.addAction("Вихід")
+        exit_action = Action(FluentIcon.CLOSE, "Вихід")
         exit_action.triggered.connect(self.exit_application)
 
-        self.tray_menu = tray_menu
+        self.tray_menu.addAction(open_action)
+        self.tray_menu.addSeparator()
+        self.tray_menu.addAction(exit_action)
+
         self.apply_tray_menu_theme()
 
         # Маленьке віконце зі станом пристроїв (ЛКМ по значку в треї)
         self.tray_popup = TrayPopup()
         self.tray_popup.open_requested.connect(self.show_window)
+        self.tray_popup.settings_requested.connect(self.show_settings_page)
         self.tray_icon.activated.connect(self.on_tray_activated)
 
         # Автоматичне оновлення кожні 30 секунд
@@ -152,13 +189,14 @@ class BluetoothMonitor(
 
     def init_interfaces(self):
 
-        self.dashboard = ThemedPage(self.wave_palette)
+        # Сторінки прозорі: під ними видно фон вікна (Mica)
+        self.dashboard = QWidget()
         self.dashboard.setObjectName("dashboard")
 
-        self.scanner_page = ThemedPage(self.wave_palette)
+        self.scanner_page = QWidget()
         self.scanner_page.setObjectName("scanner")
 
-        self.settings_page = ThemedPage(self.wave_palette)
+        self.settings_page = QWidget()
         self.settings_page.setObjectName("settings")
 
         self.init_dashboard()
@@ -167,7 +205,7 @@ class BluetoothMonitor(
 
         self.addSubInterface(
             self.dashboard,
-            FluentIcon.HOME,
+            FluentIcon.IOT,
             "Пристрої"
         )
 
@@ -185,362 +223,196 @@ class BluetoothMonitor(
         )
         self.apply_app_theme()
 
-    # Назва теми в налаштуваннях -> внутрішній ключ THEMES/палітри хвиль
-    THEME_KEYS = {
-        "Світла": "light",
-        "Неон": "neon",
-        "Мідна": "copper",
-    }
-
-    # Теми з хвилястим фоном: ключ теми -> назва палітри в neon_background.py
-    WAVE_THEMES = {
-        "light": "light",
-        "neon": "neon",
-        "copper": "copper",
-    }
-
     def theme_key(self):
 
-        saved = self.settings.value("theme", "Темна")
-        return self.THEME_KEYS.get(saved, "dark")
+        saved = self.settings.value("theme", DEFAULT_THEME)
+        return THEME_KEYS.get(saved, "dark")
 
     def is_light_theme(self):
         return self.theme_key() == "light"
-
-    def wave_palette(self):
-        """Назва хвильової палітри для поточної теми, або None, якщо хвиль нема."""
-        return self.WAVE_THEMES.get(self.theme_key())
 
     def theme_colors(self):
         return THEMES[self.theme_key()]
 
     def apply_theme(self, theme_name):
 
-        # Неон і Мідна будуються на темній базі qfluentwidgets: лише кольори
-        # наших власних стилів (THEMES[...]) і хвилі роблять решту вигляду
-        if theme_name == "Світла":
-            setTheme(Theme.LIGHT)
-        else:
-            setTheme(Theme.DARK)
+        if theme_name not in THEME_KEYS:
+            return
 
         self.settings.setValue("theme", theme_name)
-        self.apply_app_theme()
-        self.refresh_windows_devices()
-        self.set_refresh_icon()
 
-    def apply_app_theme(self):
+        # Віджети бібліотеки, меню трею й Mica перемикаються самі
+        self.set_library_theme(self.theme_key())
+
+        self.apply_app_theme()
+
+        # Наші власні кольори в картках і таблиці перемальовуємо
+        if self.last_devices is not None:
+            self.display_windows_devices(self.last_devices)
+
+        if self.last_scan_devices is not None:
+            self.display_devices(self.last_scan_devices)
+
+        self.set_refresh_icon()
+        self.apply_tray_menu_theme()
+
+    def apply_tray_menu_theme(self):
+        """Кольори меню трею (ПКМ по значку)."""
+
+        self.style_menu(self.tray_menu)
+
+    def style_menu(self, menu):
+        """Кольори випадного меню бібліотеки: меню трею, список вибору теми.
+
+        Бібліотека знає лише світлий і темний режими, тож для мідної теми
+        фарбуємо меню її кольорами; для інших повертаємо стандартний вигляд.
+        """
+
+        if self.theme_key() != "copper":
+            setCustomStyleSheet(menu, "", "")
+            return
+
         c = self.theme_colors()
 
-        background = c["background"]
-        card = c["card"]
-        text = c["text"]
-        secondary = c["secondary"]
-        border = c["border"]
-        field_border = c["field_border"]
-        hover = c["hover"]
-        selection = c["selection"]
-        accent = c["accent"]
-        progress_background = c["bar_bg"]
-
-        # FluentWindow сам малює фон найнижчого рівня вікна захардкодженим
-        # сірим (#202020), коли Mica вимкнено. Саме він проступає крізь
-        # прозорі значок і назву програми в заголовку. Підміняємо його на
-        # колір нашої теми, щоб ніде не лишалося чужої плашки
-        self.setCustomBackgroundColor(QColor(background), QColor(background))
-
-        # Загальна палітра
-        palette = self.palette()
-        palette.setColor(QPalette.Window, QColor(background))
-        palette.setColor(QPalette.WindowText, QColor(text))
-        palette.setColor(QPalette.Text, QColor(text))
-        palette.setColor(QPalette.ButtonText, QColor(text))
-        palette.setColor(QPalette.Base, QColor(card))
-        palette.setColor(QPalette.AlternateBase, QColor(background))
-        palette.setColor(QPalette.Button, QColor(card))
-        palette.setColor(QPalette.Highlight, QColor(selection))
-        palette.setColor(QPalette.HighlightedText, QColor(text))
-        palette.setColor(QPalette.PlaceholderText, QColor(secondary))
-        self.setPalette(palette)
-
-        # Загальні стилі інтерфейсу
-        self.setStyleSheet(f"""
-            QWidget {{
-                color: {text};
-                background-color: transparent;
+        qss = f"""
+            MenuActionListWidget {{
+                background-color: {c['popup']};
+                border: 1px solid {c['border']};
             }}
 
-            QLabel {{
-                color: {text};
-                background-color: transparent;
+            MenuActionListWidget::item {{
+                color: {c['text']};
             }}
 
-            QCheckBox {{
-                color: {text};
-                background-color: transparent;
-                spacing: 8px;
+            MenuActionListWidget::item:hover,
+            MenuActionListWidget::item:selected {{
+                background-color: {c['hover']};
+                color: {c['text']};
             }}
 
-            QCheckBox::indicator {{
-                width: 16px;
-                height: 16px;
-                border: 1px solid {field_border};
-                border-radius: 4px;
-                background-color: {card};
+            MenuActionListWidget::item:selected:active {{
+                background-color: {c['card']};
+                color: {c['secondary']};
             }}
+        """
 
-            QCheckBox::indicator:hover {{
-                border: 1px solid {accent};
-            }}
+        setCustomStyleSheet(menu, qss, qss)
 
-            QCheckBox::indicator:checked {{
-                background-color: {accent};
-                border: 1px solid {accent};
-                image: none;
-            }}
+    def set_library_theme(self, key):
+        """Світлий чи темний режим бібліотеки й акцентний колір.
 
-            QCheckBox::indicator:unchecked {{
-                background-color: {card};
-            }}
+        Мідна тема побудована на темному режимі з мідним акцентом.
+        """
 
-            QFrame#deviceCard,
-            QFrame#settingsCard,
-            QFrame#themeCard {{
-                background-color: {card};
-                border: 1px solid {border};
-                border-radius: 10px;
-            }}
+        setTheme(Theme.LIGHT if key == "light" else Theme.DARK)
+        setThemeColor(THEME_ACCENTS.get(key, ACCENT_COLOR))
 
-            QLineEdit,
-            QComboBox,
-            QTableWidget {{
-                background-color: {card};
-                color: {text};
-                border: 1px solid {field_border};
-                border-radius: 6px;
-                selection-background-color: {selection};
-                selection-color: {text};
-            }}
+        self.apply_glass()
 
-            QComboBox QAbstractItemView {{
-                background-color: {card};
-                color: {text};
-                selection-background-color: {selection};
-                selection-color: {text};
-                border: 1px solid {field_border};
-            }}
+    def apply_glass(self):
+        """Напівпрозоре скло вікна: розмиті шпалери під тоном теми.
 
-            QPushButton,
-            QToolButton {{
-                background-color: {card};
-                color: {text};
-                border: 1px solid {border};
-                border-radius: 6px;
-                padding: 6px 10px;
-            }}
+        Щільність тону — GLASS_OPACITY в app_theme.py. Де скло недоступне
+        (не Windows або Windows старіша за 10), фон суцільний.
+        """
 
-            QPushButton:hover,
-            QToolButton:hover {{
-                background-color: {hover};
-            }}
+        tint = QColor(self.theme_colors()["background"])
 
-            QCheckBox,
-            QRadioButton {{
-                color: {text};
-                spacing: 8px;
-            }}
+        if not glass_supported() or GLASS_OPACITY >= 1:
+            self.setCustomBackgroundColor(tint, tint)
+            return
 
-            QHeaderView::section {{
-                background-color: {card};
-                color: {text};
-                border: none;
-                border-bottom: 1px solid {border};
-                padding: 6px;
-            }}
+        # Вимикаємо Mica бібліотеки: вона майже не пропускає шпалери
+        if self.isMicaEffectEnabled():
+            self.setMicaEffectEnabled(False)
 
-            QTableWidget {{
-                gridline-color: {border};
+        hwnd = int(self.winId())
+        effect = self.windowEffect
+
+        try:
+            # Прибираємо системний фон Windows 11 (Mica), щоб він не накладався
+            effect.DwmSetWindowAttribute(
+                hwnd, DWMWA_SYSTEMBACKDROP_TYPE,
+                ctypes.byref(ctypes.c_int(1)), 4
+            )
+        except Exception:
+            pass
+
+        alpha = max(0, min(255, round(255 * GLASS_OPACITY)))
+        color = "{:02X}{:02X}{:02X}{:02X}".format(
+            tint.red(), tint.green(), tint.blue(), alpha
+        )
+
+        effect.enableBlurBehindWindow(hwnd)
+        effect.setAcrylicEffect(hwnd, color)
+
+        # Тінь вікна. Рамку розширюємо лише вбік, не вгору: якщо розширити
+        # і вгору, Windows домальовує свої кнопки «згорнути/розгорнути/закрити»
+        # поверх наших, і вони двоїться
+        try:
+            from qframelesswindow.windows.c_structures import MARGINS
+
+            effect.DwmExtendFrameIntoClientArea(
+                hwnd, ctypes.byref(MARGINS(16777215, 16777215, 0, 0))
+            )
+        except Exception:
+            pass
+
+        # Власний фон вікна прозорий: колір дає саме скло
+        transparent = QColor(0, 0, 0, 0)
+        self.setCustomBackgroundColor(transparent, transparent)
+
+    def apply_app_theme(self):
+
+        c = self.theme_colors()
+
+        # Сірий другорядний текст у підписах бібліотеки — відтінку поточної теми
+        update_muted_colors(self.theme_key())
+
+        # Стилі лише для наших сторінок. Стиль самого вікна не чіпаємо:
+        # його задає бібліотека, і саме він робить фон вікна прозорим
+        page_style = f"""
+            QWidget#pageContent {{
+                background: transparent;
             }}
 
             QScrollArea {{
-                background-color: transparent;
+                background: transparent;
                 border: none;
             }}
 
-            QScrollBar:vertical {{
-                background-color: transparent;
-                width: 9px;
-                margin: 0;
-            }}
-
-            QScrollBar::handle:vertical {{
-                background-color: {field_border};
-                border-radius: 4px;
-                min-height: 25px;
-            }}
-
-            QScrollBar::handle:vertical:hover {{
-                background-color: {secondary};
-            }}
-
-            QScrollBar::add-line:vertical,
-            QScrollBar::sub-line:vertical {{
-                height: 0;
-            }}
-
-            QProgressBar {{
-                background-color: {progress_background};
-                color: {text};
-                border: none;
-                border-radius: 3px;
-                text-align: center;
-            }}
-
-            QProgressBar::chunk {{
-                background-color: {accent};
-                border-radius: 3px;
+            QLabel {{
+                background: transparent;
+                color: {c['text']};
             }}
 
             QLabel#mutedLabel {{
-                color: {secondary};
+                color: {c['secondary']};
+            }}
+
+            QLabel#iconCircle {{
+                background-color: {c['icon_bg']};
+                border-radius: 20px;
             }}
 
             QProgressBar#batteryBar {{
-                background-color: {progress_background};
+                background-color: {c['bar_bg']};
                 border: none;
                 border-radius: 2px;
             }}
 
             QProgressBar#batteryBar::chunk {{
-                background-color: {accent};
+                background-color: {c['accent']};
                 border-radius: 2px;
             }}
+        """
 
-            QPushButton#disconnectedToggle {{
-                text-align: left;
-                border: none;
-                border-radius: 0;
-                background-color: transparent;
-                color: {secondary};
-                font-size: 12px;
-                padding: 4px 0;
-            }}
-
-            QPushButton#disconnectedToggle:hover {{
-                background-color: transparent;
-                color: {accent};
-            }}
-            """)
-
-        # Стиль навігації
-        nav = self.navigationInterface
-
-        nav.setStyleSheet(f"""
-            NavigationInterface {{
-                background-color: {background};
-                border: none;
-            }}
-
-            NavigationInterface QPushButton {{
-                color: {secondary};
-                background-color: transparent;
-                border: none;
-                border-radius: 6px;
-                padding: 8px;
-            }}
-
-            NavigationInterface QPushButton:hover {{
-                color: {text};
-                background-color: {hover};
-            }}
-
-            NavigationInterface QPushButton:checked {{
-                color: {accent};
-                background-color: {selection};
-            }}
-
-            NavigationInterface QLabel {{
-                color: {secondary};
-            }}
-        """)
-
-        # Оновлення кольорів елементів навігації
-        for widget in nav.findChildren(QWidget):
-            widget_palette = widget.palette()
-            widget_palette.setColor(QPalette.WindowText, QColor(secondary))
-            widget_palette.setColor(QPalette.Text, QColor(text))
-            widget_palette.setColor(QPalette.ButtonText, QColor(text))
-            widget.setPalette(widget_palette)
-
-        # Хвилі тем "Неон"/"Мідна": перемальовуємо після зміни теми
         for page in (self.dashboard, self.scanner_page, self.settings_page):
-            page.refresh()
+            page.setStyleSheet(page_style)
 
-        # Верхня панель вікна
-        title_bar = getattr(self, "titleBar", None)
-
-        if title_bar:
-            title_bar.setStyleSheet(f"""
-                QWidget {{
-                    background-color: {background};
-                    color: {text};
-                }}
-
-                QLabel {{
-                    color: {text};
-                }}
-
-                QToolButton {{
-                    color: {text};
-                    background-color: transparent;
-                    border: none;
-                    border-radius: 5px;
-                }}
-
-                QToolButton:hover {{
-                    background-color: {hover};
-                }}
-            """)
-
-        self.apply_tray_menu_theme()
-
-    def apply_tray_menu_theme(self):
-
-        # Меню створюється пізніше за першу тему, тож перевіряємо, чи воно є
-        menu = getattr(self, "tray_menu", None)
-
-        if menu is None:
-            return
-
-        c = self.theme_colors()
-
-        # Свій стиль потрібен, бо загальний стиль вікна робить фон
-        # усіх віджетів прозорим, і меню втрачало власний фон.
-        menu.setStyleSheet(f"""
-            QMenu {{
-                background-color: {c['card']};
-                color: {c['text']};
-                border: 1px solid {c['border']};
-                padding: 4px;
-            }}
-
-            QMenu::item {{
-                background-color: transparent;
-                color: {c['text']};
-                padding: 6px 28px 6px 14px;
-                min-width: 90px;
-            }}
-
-            QMenu::item:selected {{
-                background-color: {c['selection']};
-                color: {c['text']};
-            }}
-
-            QMenu::separator {{
-                height: 1px;
-                background-color: {c['border']};
-                margin: 4px 6px;
-            }}
-        """)
+    def show_settings_page(self):
+        self.show_window()
+        self.switchTo(self.settings_page)
 
     def popup_devices(self):
 
@@ -589,14 +461,15 @@ class BluetoothMonitor(
             self.tray_popup.hide()
             return
 
-        app_pixmap = self.app_icon.pixmap(QSize(48, 48))
+        app_pixmap = self.app_icon.pixmap(QSize(32, 32))
         app_pixmap.setDevicePixelRatio(2.0)
 
         self.tray_popup.show_devices(
             self.popup_devices(),
             self.theme_colors(),
-            self.is_light_theme(),
-            app_pixmap
+            self.theme_key(),
+            app_pixmap,
+            updated_text=self.last_update_text,
         )
 
     def on_tray_activated(self, reason):
@@ -611,27 +484,28 @@ class BluetoothMonitor(
             pos = QCursor.pos()
             screen = QGuiApplication.screenAt(pos)
 
-            if screen:
-                available = screen.availableGeometry()
-                menu_size = self.tray_menu.sizeHint()
+            # Панель задач зазвичай унизу: меню розгортається вгору від курсора
+            pull_up = (
+                screen is None
+                or pos.y() > screen.availableGeometry().center().y()
+            )
 
-                x = min(
-                    pos.x(),
-                    available.right() - menu_size.width() + 1
+            QTimer.singleShot(
+                100,
+                lambda: self.tray_menu.exec(
+                    QPoint(pos),
+                    aniType=(
+                        MenuAnimationType.PULL_UP if pull_up
+                        else MenuAnimationType.DROP_DOWN
+                    )
                 )
+            )
 
-                y = min(
-                    pos.y(),
-                    available.bottom() - menu_size.height() + 1
-                )
-
-                x = max(x, available.left())
-                y = max(y, available.top())
-
-                QTimer.singleShot(
-                    100,
-                    lambda: self.tray_menu.popup(QPoint(x, y))
-                )
+    def mark_updated(self):
+        # Час останнього оновлення: у заголовку вкладки й у віконці трею
+        self.last_update_text = (
+            "Оновлено о " + datetime.now().strftime("%H:%M")
+        )
 
     def hide_from_taskbar(self):
         return
@@ -650,14 +524,6 @@ class BluetoothMonitor(
             win32con.GWL_EXSTYLE,
             ex_style
         )
-        check_style = win32gui.GetWindowLong(
-            hwnd,
-            win32con.GWL_EXSTYLE
-        )
-
-        print("HWND:", hwnd)
-        print("TOOLWINDOW:", bool(check_style & win32con.WS_EX_TOOLWINDOW))
-        print("APPWINDOW:", bool(check_style & win32con.WS_EX_APPWINDOW))
 
         win32gui.SetWindowPos(
             hwnd,
@@ -670,8 +536,19 @@ class BluetoothMonitor(
             | win32con.SWP_FRAMECHANGED
         )
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+
+        # Кнопки меню над навігацією немає, тож заголовок зі значком
+        # починається від самого лівого краю вікна, як у Windows 11
+        self.titleBar.move(0, 0)
+        self.titleBar.resize(self.width(), self.titleBar.height())
+
     def showEvent(self, event):
         super().showEvent(event)
+
+        # Після показу вікно має остаточний дескриптор: накладаємо скло ще раз
+        QTimer.singleShot(0, self.apply_glass)
         QTimer.singleShot(0, self.hide_from_taskbar)
         QTimer.singleShot(0, self.redraw_last_devices)
 

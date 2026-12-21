@@ -1,99 +1,129 @@
-# Кольори інтерфейсу та заряду батареї для обох тем.
+# Кольори інтерфейсу та заряду батареї для світлої й темної тем.
+# Значення взяті з палітри Windows 11 (Fluent Design).
 
 THEMES = {
     "dark": {
-        "background": "#151D1B",
-        "card": "#202B27",
-        "text": "#D9E8E1",
-        "secondary": "#84968E",
-        "border": "#35463F",
-        "field_border": "#45584F",
-        "hover": "#2B3D35",
-        "selection": "#354F43",
-        "accent": "#8FE3C0",
-        "bar_bg": "#35443E",
-        "connected": "#54C9A0",
-        "warning": "#E6B84A",
+        # Суцільний фон вікна, коли прозорість (Mica) недоступна, наприклад у Windows 10
+        "background": "#202020",
+        # Фон спливного віконця трею та меню
+        "popup": "#2C2C2C",
+        "popup_footer": "#202020",
+        "text": "#FFFFFF",
+        "secondary": "#C5C5C5",
+        "border": "#3D3D3D",
+        # Напівпрозорі шари поверх Mica (рядки QSS)
+        "card": "rgba(255, 255, 255, 0.05)",
+        "card_border": "rgba(255, 255, 255, 0.07)",
+        "icon_bg": "rgba(255, 255, 255, 0.08)",
+        "hover": "rgba(255, 255, 255, 0.06)",
+        "bar_bg": "rgba(255, 255, 255, 0.14)",
+        # Ті самі шари як кольори для малювання (QColor)
+        "bar_bg_rgba": (255, 255, 255, 36),
+        "hover_rgba": (255, 255, 255, 15),
+        "accent": "#4CC2FF",
+        "accent_text": "#000000",
+        "connected": "#6CCB5F",
+        "warning": "#FCE100",
     },
     "light": {
-        "background": "#EEF2F1",
-        "card": "#FFFFFF",
-        "text": "#252D35",
-        "secondary": "#59636D",
-        "border": "#D7E0DC",
-        "field_border": "#BFCDC7",
-        "hover": "#E6ECE9",
-        "selection": "#D2E6DB",
-        "accent": "#087A59",
-        "bar_bg": "#D7DBDA",
-        "connected": "#087A59",
-        "warning": "#A87A00",
-    },
-    "neon": {
-        "background": "#000000",
-        "card": "#070B12",
-        "text": "#FFFFFF",
-        "secondary": "#A9B4C4",
-        "border": "#223042",
-        "field_border": "#2F5073",
-        "hover": "#10243A",
-        "selection": "#133257",
-        "accent": "#00C2FF",
-        "bar_bg": "#1B2733",
-        "connected": "#60CCD5",
-        "warning": "#FFB020",
+        "background": "#F3F3F3",
+        "popup": "#F9F9F9",
+        "popup_footer": "#EEEEEE",
+        "text": "#1A1A1A",
+        "secondary": "#5C5C5C",
+        "border": "#E0E0E0",
+        "card": "rgba(255, 255, 255, 0.72)",
+        "card_border": "rgba(0, 0, 0, 0.06)",
+        "icon_bg": "rgba(0, 0, 0, 0.05)",
+        "hover": "rgba(0, 0, 0, 0.04)",
+        "bar_bg": "rgba(0, 0, 0, 0.12)",
+        "bar_bg_rgba": (0, 0, 0, 31),
+        "hover_rgba": (0, 0, 0, 10),
+        "accent": "#005FB8",
+        "accent_text": "#FFFFFF",
+        "connected": "#0F7B0F",
+        "warning": "#9D5D00",
     },
     "copper": {
-        "background": "#1E130D",
-        "card": "#23150C",
+        # Колір міді: на ньому білий текст лишається читабельним
+        "background": "#9C552A",
+        "popup": "#8A4A25",
+        "popup_footer": "#743D1E",
         "text": "#FFFFFF",
-        "secondary": "#8C8780",
-        "border": "#382418",
-        "field_border": "#5A2F13",
-        "hover": "#2E1B10",
-        "selection": "#4A2A14",
-        "accent": "#FFA94D",
-        "bar_bg": "#3C3029",
-        "connected": "#5ECF9D",
-        "warning": "#C98A4A",
+        "secondary": "#F6DCC8",
+        "border": "#B5774D",
+        "card": "rgba(255, 255, 255, 0.08)",
+        "card_border": "rgba(255, 235, 215, 0.16)",
+        "icon_bg": "rgba(255, 235, 215, 0.18)",
+        "hover": "rgba(255, 235, 215, 0.12)",
+        "bar_bg": "rgba(255, 240, 225, 0.25)",
+        "bar_bg_rgba": (255, 240, 225, 64),
+        "hover_rgba": (255, 235, 215, 31),
+        "accent": "#FFDDBB",
+        "accent_text": "#2A1408",
+        "connected": "#C2FFE0",
+        "warning": "#FFF0B8",
     },
 }
 
-# Яскраві кольори: темна тема і трей
-BATTERY_COLORS = [
-    (5, "#FF0000"),
-    (10, "#F04646"),
-    (25, "#FF8232"),
-    (50, "#E6B84A"),
-    (75, "#A0D24B"),
-    (100, "#43C982"),
+# Напівпрозоре скло вікна: наскільки щільний тон теми поверх розмитих шпалер.
+# 0.70 — тон займає 70%, тобто вікно прозоре приблизно на 30%.
+# 1.0 — суцільний фон без прозорості.
+GLASS_OPACITY = 0.70
+
+# Головний акцентний колір Windows 11 (кнопки, перемикачі, виділення в меню)
+ACCENT_COLOR = "#0078D4"
+
+# Базовий акцент для кожної теми. У темному режимі бібліотека сама робить
+# кнопки світлішими, тож мідний акцент задано трохи насиченішим:
+# на кнопках вийде світла мідь #FFDDBB з темним текстом
+THEME_ACCENTS = {
+    "dark": ACCENT_COLOR,
+    "light": ACCENT_COLOR,
+    "copper": "#FFD6AE",
+}
+
+# Колір заряду за рівнем для кожної теми.
+# Береться перший рядок, де заряд не менший за поріг.
+BATTERY_LEVELS = [
+    # поріг, темна, світла, мідна
+    (50, "#6CCB5F", "#0F7B0F", "#C2FFE0"),   # добрий заряд — зелений
+    (20, "#FCE100", "#9D5D00", "#FFF0B8"),   # низький — бурштиновий
+    (0, "#FF99A4", "#C42B1C", "#FFD6D2"),    # критичний — червоний
 ]
 
-# Темніші кольори для світлої теми (світлі на світлому фоні не читаються)
-BATTERY_COLORS_LIGHT = [
-    (5, "#FF0000"),
-    (10, "#D02F2F"),
-    (25, "#D9621A"),
-    (50, "#B88A10"),
-    (75, "#6E9A1E"),
-    (100, "#1E9B62"),
-]
+# Номер стовпця в BATTERY_LEVELS для кожної теми
+_LEVEL_COLUMN = {"dark": 1, "light": 2, "copper": 3}
 
-BATTERY_COLOR_UNKNOWN = "#84968E"
-BATTERY_COLOR_UNKNOWN_LIGHT = "#59636D"
+# Нижче цього порогу цифри в треї теж стають червоними
+CRITICAL_LEVEL = 20
+
+BATTERY_COLOR_UNKNOWN = {
+    "dark": "#9D9D9D",
+    "light": "#5C5C5C",
+    "copper": "#F6DCC8",
+}
 
 
-def battery_color(battery, light=False):
-    table = BATTERY_COLORS_LIGHT if light else BATTERY_COLORS
+def battery_color(battery, theme="dark"):
+    """Колір заряду.
+
+    theme: ключ теми ("dark", "light", "copper") або True/False
+    для світлої/темної (так його передає значок у треї).
+    """
+
+    if theme is True:
+        theme = "light"
+    elif not theme:
+        theme = "dark"
 
     if battery is None:
-        return (
-            BATTERY_COLOR_UNKNOWN_LIGHT if light
-            else BATTERY_COLOR_UNKNOWN
-        )
+        return BATTERY_COLOR_UNKNOWN.get(theme, BATTERY_COLOR_UNKNOWN["dark"])
 
-    for threshold, color in table:
-        if battery <= threshold:
-            return color
+    column = _LEVEL_COLUMN.get(theme, 1)
 
-    return table[-1][1]
+    for row in BATTERY_LEVELS:
+        if battery >= row[0]:
+            return row[column]
+
+    return BATTERY_LEVELS[-1][column]
