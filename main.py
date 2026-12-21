@@ -2,9 +2,12 @@ import sys
 
 from PySide6.QtWidgets import QApplication
 
+import app_log
 from single_instance import SingleInstance
 
 if __name__ == "__main__":
+    app_log.setup()
+
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
 

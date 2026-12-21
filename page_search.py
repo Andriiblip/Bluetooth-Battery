@@ -231,9 +231,9 @@ class SearchPageMixin:
             return set()
 
         return {
-            device.get("address")
+            str(device.get("address")).upper()
             for device in saved_devices
-            if isinstance(device, dict)
+            if isinstance(device, dict) and device.get("address")
         }
 
     def add_device(self, name, address):
@@ -253,7 +253,7 @@ class SearchPageMixin:
         if not isinstance(saved_devices, list):
             saved_devices = []
 
-        if address not in self.saved_addresses():
+        if address.upper() not in self.saved_addresses():
 
             saved_devices.append({
                 "name": name,
@@ -276,6 +276,9 @@ class SearchPageMixin:
         # Кнопка «Додати» в рядку стає позначкою «Додано»
         if self.last_scan_devices is not None:
             self.display_devices(self.last_scan_devices)
+
+        # Доданий пристрій одразу з'являється у вкладці «Пристрої»
+        self.redraw_last_devices()
 
     def add_selected_device(self):
 
@@ -374,7 +377,7 @@ class SearchPageMixin:
             action_layout.setContentsMargins(8, 0, 12, 0)
             action_layout.addStretch()
 
-            if address in added:
+            if address.upper() in added:
 
                 done = QLabel(
                     f"<span style='color: {tc['connected']};'>✓</span> Додано"

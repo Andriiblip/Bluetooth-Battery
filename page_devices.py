@@ -356,10 +356,14 @@ class DevicesPageMixin:
         self.notify_10_checkbox = PillPushButton("10%")
         self.notify_10_checkbox.setToolTip("Критичний заряд")
 
+        self.notify_5_checkbox = PillPushButton("5%")
+        self.notify_5_checkbox.setToolTip("Майже розряджено")
+
         for level, button in (
             (50, self.notify_50_checkbox),
             (20, self.notify_20_checkbox),
             (10, self.notify_10_checkbox),
+            (5, self.notify_5_checkbox),
         ):
             button.setCheckable(True)
             button.setChecked(
@@ -595,18 +599,25 @@ class DevicesPageMixin:
 
             QTimer.singleShot(delay, self.refresh_windows_devices)
 
-        # Додаємо пристрої, знайдені останнім скануванням
-        for address, scanned in self.scanned_devices.items():
+        # Пристрої, додані кнопкою «Додати» у вкладці «Пошук».
+        # Підключені вже є в списку від Windows; решту показуємо
+        # як не підключені, щоб вони не зникали з вкладки
+        connected = {address_key(key) for key in found_devices}
 
-            if address not in found_devices:
+        for saved in self.saved_device_list():
 
-                found_devices[address] = {
-                    "name": scanned.get("name", "Невідомий пристрій"),
-                    "address": address,
-                    "status": "Disconnected",
-                    "connection_type": "Bluetooth LE",
-                    "battery": None
-                }
+            address = saved["address"]
+
+            if address_key(address) in connected:
+                continue
+
+            found_devices[address.upper()] = {
+                "name": saved.get("name") or "Невідомий пристрій",
+                "address": address.upper(),
+                "status": "Disconnected",
+                "connection_type": "Bluetooth",
+                "battery": None
+            }
 
         # Видаляємо картки пристроїв, яких більше немає
         for key in list(self.device_cards.keys()):
@@ -784,6 +795,23 @@ class DevicesPageMixin:
                 del self.device_tray_icons[key]
                 self.tray_state.pop(key, None)
 
+    def saved_device_list(self):
+        """Пристрої, додані у вкладці «Пошук»: [{"name", "address"}, ...]."""
+
+        saved_devices = self.settings.value(
+            "saved_devices",
+            [],
+            type=list
+        )
+
+        if not isinstance(saved_devices, list):
+            return []
+
+        return [
+            device for device in saved_devices
+            if isinstance(device, dict) and device.get("address")
+        ]
+
     def show_windows_error(self, error):
 
         self.windows_status.setText(
@@ -810,6 +838,7 @@ class DevicesPageMixin:
             (50, self.notify_50_checkbox, "Заряд знижується"),
             (20, self.notify_20_checkbox, "Низький заряд"),
             (10, self.notify_10_checkbox, "Критичний заряд"),
+            (5, self.notify_5_checkbox, "Майже розряджено"),
         ]
 
         if not hasattr(self, "notified_thresholds"):
@@ -851,6 +880,17 @@ class DevicesPageMixin:
             title,
             f"{device_name}: залишилося {battery_level}% заряду{ending}"
         )
+
+
+def address_key(address):
+    """Адреса для порівняння: без регістру й роздільників."""
+
+    return (
+        str(address or "")
+        .upper()
+        .replace(":", "")
+        .replace("-", "")
+    )
 
 
 def device_count_text(count):

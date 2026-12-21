@@ -19,6 +19,8 @@ from winrt.windows.devices.bluetooth.genericattributeprofile import (
 
 from winrt.windows.storage.streams import DataReader
 
+from gamepad_battery import is_switch_controller_name, read_switch_batteries
+
 
 # Налагоджувальні повідомлення в консоль (True, щоб бачити, що знаходить Windows)
 DEBUG = False
@@ -161,6 +163,25 @@ def valid_battery(value):
         return None
 
     return value if 0 <= value <= 100 else None
+
+
+def take_gamepad(pads, address):
+    """Геймпад для Bluetooth-пристрою з цією адресою (і прибирає його зі списку).
+
+    Спершу шукаємо збіг серійного номера з адресою; якщо такого немає,
+    беремо перший геймпад (зазвичай він один)."""
+
+    if not pads:
+        return None
+
+    key = normalize_key(address)
+
+    for pad in pads:
+        if key and normalize_key(pad.get("serial")) == key:
+            pads.remove(pad)
+            return pad
+
+    return pads.pop(0)
 
 
 def device_selector(device_class):
@@ -446,6 +467,9 @@ class WindowsBluetoothManager:
 
         log("CLASSIC DEVICES FOUND:", len(device_infos))
 
+        # Заряд геймпадів Nintendo читаємо лише якщо такий геймпад є
+        switch_pads = None
+
         for info in device_infos:
 
             device = None
@@ -493,6 +517,19 @@ class WindowsBluetoothManager:
                     battery = await self.get_battery_level(
                         ble_device_id
                     )
+
+                # Геймпади Nintendo (і сумісні, як Manba One V2): заряд
+                # з їхніх власних звітів, бо Windows його не знає
+                if battery is None and is_switch_controller_name(device_name):
+
+                    if switch_pads is None:
+                        switch_pads = read_switch_batteries()
+
+                    pad = take_gamepad(switch_pads, device_address)
+
+                    if pad is not None:
+                        battery = pad["battery"]
+                        log("SWITCH PAD:", device_name, pad)
 
                 battery = valid_battery(battery)
 

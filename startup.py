@@ -1,5 +1,6 @@
 # Автозапуск програми разом із Windows (через реєстр).
 
+import logging
 import os
 import sys
 import winreg
@@ -65,5 +66,5 @@ def set_startup(enabled):
         return True
 
     except OSError as error:
-        print(f"Startup error: {error}")
+        logging.getLogger(__name__).warning("Не вдалося змінити автозапуск: %s", error)
         return False

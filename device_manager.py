@@ -1,9 +1,12 @@
 
 import asyncio
+import logging
 
 from PySide6.QtCore import QThread, Signal
 from bleak import BleakScanner
 from windows_device_manager import get_classic_bluetooth_devices
+
+logger = logging.getLogger(__name__)
 
 
 class BluetoothScanner(QThread):
@@ -43,21 +46,20 @@ class BluetoothScanner(QThread):
                         })
 
             except Exception as error:
-                print(f"Windows Bluetooth error: {error}")
+                logger.warning("Не вдалося отримати Classic-пристрої: %s", error)
 
-            print("SCAN RESULT:", devices)
+            logger.info("Пошук: знайдено %d пристроїв", len(devices))
 
             self.devices_found.emit(devices)
 
         except Exception as error:
+            logger.exception("Помилка пошуку пристроїв")
             self.scan_error.emit(str(error))
 
         finally:
             self.scan_finished.emit()
 
     async def scan_devices(self):
-
-        print("Scanning Bluetooth devices...")
 
         discovered = await BleakScanner.discover(
             timeout=8.0,
@@ -70,24 +72,21 @@ class BluetoothScanner(QThread):
 
             device, advertisement = result
 
-            name = (
-                advertisement.local_name
-                or device.name
-                or "Unnamed Bluetooth device"
-            )
-
-            rssi = advertisement.rssi
+            # Порожня назва: вкладка «Пошук» покаже сіре «Без назви»
+            name = advertisement.local_name or device.name or ""
 
             devices.append({
                 "name": name,
                 "address": address,
-                "rssi": rssi if rssi is not None else -999
+                "rssi": advertisement.rssi
             })
 
+        # Спершу найсильніший сигнал; пристрої без сигналу в кінці
         devices.sort(
-            key=lambda item: item["rssi"],
-            reverse=True
+            key=lambda item: (
+                item["rssi"] is None,
+                -(item["rssi"] or 0)
+            )
         )
 
-        # ПОВЕРТАЄМО СПИСОК ПРИСТРОЇВ
         return devices
