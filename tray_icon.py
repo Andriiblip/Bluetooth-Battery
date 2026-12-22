@@ -1,6 +1,8 @@
 # Малювання значка заряду для системного трею:
 # цифри заряду, а під ними тонка смужка рівня кольором стану.
 
+import winreg
+
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import (
     QColor,
@@ -13,11 +15,6 @@ from PySide6.QtGui import (
 )
 
 from app_theme import CRITICAL_LEVEL, battery_color
-
-try:
-    import winreg
-except ImportError:
-    winreg = None
 
 # Шрифти за пріоритетом: перший знайдений у системі буде використаний
 TRAY_FONT_FAMILIES = ["Segoe UI Variable Display", "Segoe UI", "Arial"]
@@ -47,9 +44,6 @@ TRACK_ON_LIGHT = QColor(0, 0, 0, 45)
 def taskbar_is_light():
     """Чи світла зараз панель задач Windows (налаштування «Режим Windows»)."""
 
-    if winreg is None:
-        return False
-
     try:
         with winreg.OpenKey(
             winreg.HKEY_CURRENT_USER,
@@ -62,7 +56,10 @@ def taskbar_is_light():
         return False
 
 
-def build_battery_pixmap(battery, size, light_taskbar=False):
+def build_battery_pixmap(battery, size, light_taskbar):
+    """Малює значок одного розміру: цифри заряду й смужку рівня під ними."""
+
+    battery = min(battery, 100)
 
     pixmap = QPixmap(size, size)
     pixmap.fill(Qt.GlobalColor.transparent)
@@ -70,14 +67,12 @@ def build_battery_pixmap(battery, size, light_taskbar=False):
     # Кольори стану беремо ті самі, що й у вікні програми
     level_color = QColor(battery_color(battery, light_taskbar))
 
-    if battery is not None and battery < CRITICAL_LEVEL:
+    if battery < CRITICAL_LEVEL:
         digits_color = level_color
     else:
         digits_color = QColor(
             DIGITS_ON_LIGHT if light_taskbar else DIGITS_ON_DARK
         )
-
-    text = str(min(battery, 100)) if battery is not None else "--"
 
     font = QFont()
     font.setFamilies(TRAY_FONT_FAMILIES)
@@ -97,14 +92,16 @@ def build_battery_pixmap(battery, size, light_taskbar=False):
 
     # Цифри як контур: межа точно по цифрах, без порожніх полів шрифту
     path = QPainterPath()
-    path.addText(0, 0, font, text)
+    path.addText(0, 0, font, str(battery))
     rect = path.boundingRect()
 
     digits_height = size - bar_height - bar_gap
-    target_width = size * 0.98
+    max_sy = digits_height / rect.height()
 
-    sx = target_width / rect.width()
-    sy = min(digits_height / rect.height(), sx * TRAY_MAX_STRETCH)
+    # Ширину обмежує й висота: інакше одна цифра (заряд 1–9%)
+    # розтягувалася б на весь значок
+    sx = min(size * 0.98 / rect.width(), max_sy)
+    sy = min(max_sy, sx * TRAY_MAX_STRETCH)
 
     # Цифри по центру горизонтально й притиснуті до смужки
     ox = (size - rect.width() * sx) / 2
@@ -128,9 +125,9 @@ def build_battery_pixmap(battery, size, light_taskbar=False):
     painter.setBrush(TRACK_ON_LIGHT if light_taskbar else TRACK_ON_DARK)
     painter.drawRoundedRect(bar_rect, radius, radius)
 
-    if battery is not None and battery > 0:
+    if battery > 0:
         filled = QRectF(bar_rect)
-        filled.setWidth(max(bar_height, bar_width * min(battery, 100) / 100))
+        filled.setWidth(max(bar_height, bar_width * battery / 100))
 
         painter.setBrush(level_color)
         painter.drawRoundedRect(filled, radius, radius)
@@ -141,6 +138,7 @@ def build_battery_pixmap(battery, size, light_taskbar=False):
 
 
 def make_tray_icon(battery, light_taskbar=None):
+    """Збирає значок заряду (0–100) в усіх розмірах для трею."""
 
     if light_taskbar is None:
         light_taskbar = taskbar_is_light()
