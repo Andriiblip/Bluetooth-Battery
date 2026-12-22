@@ -4,6 +4,7 @@ import logging
 
 from PySide6.QtCore import QThread, Signal
 from bleak import BleakScanner
+from bt_pairing import discover_devices, get_paired_addresses
 from windows_device_manager import get_classic_bluetooth_devices
 
 logger = logging.getLogger(__name__)
@@ -38,15 +39,34 @@ class BluetoothScanner(QThread):
 
                     if existing:
                         existing["name"] = windows_device["name"]
+                        existing["paired"] = True
+                        existing["connected"] = True
                     else:
                         devices.append({
                             "name": windows_device["name"],
                             "address": address,
-                            "rssi": None
+                            "rssi": None,
+                            "paired": True,
+                            "connected": True
                         })
 
             except Exception as error:
                 logger.warning("Не вдалося отримати Classic-пристрої: %s", error)
+
+            # Які з них уже сполучені з Windows: для решти вкладка «Пошук»
+            # покаже кнопку «Підключити». None — невідомо (тоді лише «Додати»)
+            paired = get_paired_addresses()
+
+            # Список сполучених від Windows — головне джерело: він точніший
+            # за позначки пошуку
+            for device in devices:
+                if paired is not None:
+                    device["paired"] = (
+                        device.get("paired") is True
+                        or str(device["address"]).upper() in paired
+                    )
+                else:
+                    device.setdefault("paired", None)
 
             logger.info("Пошук: знайдено %d пристроїв", len(devices))
 
@@ -61,10 +81,20 @@ class BluetoothScanner(QThread):
 
     async def scan_devices(self):
 
-        discovered = await BleakScanner.discover(
-            timeout=8.0,
-            return_adv=True
+        # Одночасно: BLE-пошук і пошук Windows. Windows віддає й сполучені
+        # пристрої (підключені чи ні), і Classic-навушники в режимі сполучення
+        discovered, windows_found = await asyncio.gather(
+            BleakScanner.discover(timeout=8.0, return_adv=True),
+            discover_devices(10.0),
+            return_exceptions=True
         )
+
+        if isinstance(discovered, BaseException):
+            raise discovered
+
+        if isinstance(windows_found, BaseException):
+            logger.warning("Пошук Windows недоступний: %s", windows_found)
+            windows_found = []
 
         devices = []
 
@@ -80,6 +110,25 @@ class BluetoothScanner(QThread):
                 "address": address,
                 "rssi": advertisement.rssi
             })
+
+        # Додаємо те, що знайшла Windows, без дублікатів
+        by_address = {str(item["address"]).upper(): item for item in devices}
+
+        for found in windows_found:
+
+            existing = by_address.get(found["address"].upper())
+
+            if existing is None:
+                devices.append(found)
+                continue
+
+            existing["device_id"] = found["device_id"]
+            existing["paired"] = found["paired"]
+            existing["connected"] = found["connected"]
+            existing["name"] = existing["name"] or found["name"]
+
+            if existing["rssi"] is None:
+                existing["rssi"] = found["rssi"]
 
         # Спершу найсильніший сигнал; пристрої без сигналу в кінці
         devices.sort(

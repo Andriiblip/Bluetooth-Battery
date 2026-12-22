@@ -1,0 +1,655 @@
+# Сполучення (pairing) і видалення Bluetooth-пристроїв через Windows.
+#
+# Використовує ті самі механізми, що й Параметри Windows
+# (DeviceInformationPairing з winrt). Усі дії виконуються у фоновому потоці
+# PairingThread, щоб вікно не зависало.
+
+import asyncio
+import ctypes
+import logging
+import re
+import threading
+import time
+import uuid
+
+from PySide6.QtCore import QThread, Signal
+
+logger = logging.getLogger(__name__)
+
+# Bluetooth-адреса у вигляді AA:BB:CC:DD:EE:FF
+_MAC_RE = re.compile(r"([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})")
+
+# Повідомлення для кожного результату сполучення Windows
+PAIR_MESSAGES = {
+    "PAIRED": "Пристрій підключено.",
+    "ALREADY_PAIRED": "Пристрій уже сполучений з Windows.",
+    "NOT_READY_TO_PAIR": "Пристрій не готовий. Увімкніть на ньому режим сполучення й спробуйте ще раз.",
+    "NOT_PAIRED": "Не вдалося підключити пристрій.",
+    "CONNECTION_REJECTED": "Пристрій відхилив підключення.",
+    "TOO_MANY_CONNECTIONS": "Пристрій уже підключений до іншого комп'ютера чи телефону.",
+    "HARDWARE_FAILURE": "Помилка Bluetooth-адаптера.",
+    "AUTHENTICATION_TIMEOUT": "Час на підтвердження минув. Спробуйте ще раз.",
+    "AUTHENTICATION_NOT_ALLOWED": "Цей пристрій потрібно підключати через Параметри Windows.",
+    "AUTHENTICATION_FAILURE": "Не вдалося підтвердити підключення (неправильний PIN?).",
+    "NO_SUPPORTED_PROFILES": "Windows не підтримує цей пристрій.",
+    "PROTECTION_LEVEL_COULD_NOT_BE_MET": "Пристрій не підтримує потрібний рівень захисту.",
+    "ACCESS_DENIED": "Windows не дала дозволу на підключення.",
+    "INVALID_CEREMONY_DATA": "Пристрій надіслав некоректні дані.",
+    "PAIRING_CANCELED": "Підключення скасовано.",
+    "OPERATION_ALREADY_IN_PROGRESS": "Підключення вже виконується.",
+    "REQUIRED_HANDLER_NOT_REGISTERED": "Цей пристрій вимагає ввести PIN. Підключіть його через Параметри Windows.",
+    "REJECTED_BY_HANDLER": "Підключення відхилено.",
+    "REMOTE_DEVICE_HAS_ASSOCIATION": "Пристрій уже сполучений з іншим пристроєм. Скиньте його сполучення.",
+    "FAILED": "Не вдалося підключити пристрій.",
+}
+
+UNPAIR_MESSAGES = {
+    "UNPAIRED": "Пристрій видалено з Windows.",
+    "ALREADY_UNPAIRED": "Пристрій уже не сполучений з Windows.",
+    "OPERATION_ALREADY_IN_PROGRESS": "Видалення вже виконується.",
+    "ACCESS_DENIED": "Windows не дала дозволу видалити пристрій.",
+    "FAILED": "Не вдалося видалити пристрій.",
+}
+
+
+def address_to_int(address):
+    """«AA:BB:CC:DD:EE:FF» → число, яке приймає winrt. ValueError, якщо це не адреса."""
+
+    digits = re.sub(r"[^0-9A-Fa-f]", "", str(address or ""))
+
+    if len(digits) != 12:
+        raise ValueError(f"Некоректна Bluetooth-адреса: {address}")
+
+    return int(digits, 16)
+
+
+def is_bluetooth_address(address):
+
+    try:
+        address_to_int(address)
+        return True
+    except ValueError:
+        return False
+
+
+def address_from_id(device_id):
+    """Адреса пристрою з ідентифікатора Windows (остання адреса в ньому)."""
+
+    found = _MAC_RE.findall(str(device_id or ""))
+    return found[-1].upper() if found else None
+
+
+def status_name(status):
+    return getattr(status, "name", str(status))
+
+
+async def _open_devices(address, classic_first=False):
+    """Пари (пристрій, DeviceInformation) для адреси: BLE і/або Classic."""
+
+    from winrt.windows.devices.bluetooth import BluetoothDevice, BluetoothLEDevice
+
+    value = address_to_int(address)
+    classes = [BluetoothLEDevice, BluetoothDevice]
+
+    if classic_first:
+        classes.reverse()
+
+    found = []
+
+    for device_class in classes:
+
+        try:
+            device = await device_class.from_bluetooth_address_async(value)
+        except Exception as error:
+            logger.info("%s недоступний для %s: %s", device_class.__name__, address, error)
+            continue
+
+        if device is not None:
+            found.append((device, device.device_information))
+
+    return found
+
+
+def _close(devices):
+    for device, _info in devices:
+        if device is None:
+            continue
+        try:
+            device.close()
+        except Exception:
+            pass
+
+
+async def _from_device_id(device_id):
+    """DeviceInformation за ідентифікатором, який дав пошук Windows."""
+
+    from winrt.windows.devices.enumeration import (
+        DeviceInformation,
+        DeviceInformationKind,
+    )
+
+    try:
+        info = await DeviceInformation.create_from_id_async(
+            device_id, [], DeviceInformationKind.ASSOCIATION_ENDPOINT
+        )
+    except Exception as error:
+        logger.info("Не вдалося відкрити %s: %s", device_id, error)
+        return []
+
+    return [(None, info)] if info is not None else []
+
+
+async def pair_device(address, on_pin=None, device_id=None):
+    """Сполучає пристрій із Windows. Повертає (успіх, повідомлення).
+
+    device_id — ідентифікатор із пошуку Windows (discover_unpaired). З ним
+    сполучення йде так само, як у Параметрах Windows, і працює також для
+    Classic-навушників, яких не бачить BLE-пошук.
+    """
+
+    from winrt.windows.devices.enumeration import (
+        DevicePairingKinds,
+        DevicePairingResultStatus,
+    )
+
+    devices = await _from_device_id(device_id) if device_id else []
+
+    if not devices:
+        devices = await _open_devices(address)
+
+    # Беремо той запис (BLE чи Classic), який Windows може сполучити
+    devices.sort(
+        key=lambda item: not (
+            item[1].pairing.can_pair or item[1].pairing.is_paired
+        )
+    )
+
+    try:
+        if not devices:
+            return False, (
+                "Пристрій не знайдено. Переконайтеся, що він увімкнений "
+                "і в режимі сполучення."
+            )
+
+        _device, info = devices[0]
+        pairing = info.pairing
+
+        if pairing.is_paired:
+            return True, PAIR_MESSAGES["ALREADY_PAIRED"]
+
+        if not pairing.can_pair:
+            return False, (
+                "Windows не може підключити цей пристрій звідси. "
+                "Спробуйте через Параметри Windows."
+            )
+
+        show_pin = (
+            DevicePairingKinds.DISPLAY_PIN,
+            DevicePairingKinds.CONFIRM_PIN_MATCH,
+        )
+
+        def on_request(_sender, args):
+            # Користувач уже натиснув «Підключити», тож запит підтверджуємо.
+            # PIN показуємо, щоб його можна було ввести чи звірити на пристрої.
+            try:
+                if args.pairing_kind in show_pin and on_pin is not None:
+                    on_pin(args.pin)
+                args.accept()
+            except Exception:
+                logger.exception("Помилка під час підтвердження сполучення")
+
+        # Введення PIN з програми не підтримуємо: такі пристрої Windows
+        # поверне з REQUIRED_HANDLER_NOT_REGISTERED, і ми порадимо Параметри
+        kinds = (
+            DevicePairingKinds.CONFIRM_ONLY
+            | DevicePairingKinds.DISPLAY_PIN
+            | DevicePairingKinds.CONFIRM_PIN_MATCH
+        )
+
+        custom = pairing.custom
+        token = custom.add_pairing_requested(on_request)
+
+        try:
+            result = await custom.pair_async(kinds)
+        finally:
+            custom.remove_pairing_requested(token)
+
+        status = result.status
+        name = status_name(status)
+        logger.info("Сполучення %s: %s", address, name)
+
+        ok = status in (
+            DevicePairingResultStatus.PAIRED,
+            DevicePairingResultStatus.ALREADY_PAIRED,
+        )
+        return ok, PAIR_MESSAGES.get(name, PAIR_MESSAGES["FAILED"])
+
+    finally:
+        _close(devices)
+
+
+async def unpair_device(address):
+    """Видаляє пристрій з Windows («Забути пристрій»). Повертає (успіх, повідомлення)."""
+
+    from winrt.windows.devices.enumeration import DeviceUnpairingResultStatus
+
+    devices = await _open_devices(address, classic_first=True)
+
+    try:
+        paired = [info for _device, info in devices if info.pairing.is_paired]
+
+        if not paired:
+            return True, UNPAIR_MESSAGES["ALREADY_UNPAIRED"]
+
+        # Пристрій із двома режимами (Classic і BLE) видаляємо в обох
+        for info in paired:
+
+            result = await info.pairing.unpair_async()
+            name = status_name(result.status)
+            logger.info("Видалення %s: %s", address, name)
+
+            if result.status not in (
+                DeviceUnpairingResultStatus.UNPAIRED,
+                DeviceUnpairingResultStatus.ALREADY_UNPAIRED,
+            ):
+                return False, UNPAIR_MESSAGES.get(name, UNPAIR_MESSAGES["FAILED"])
+
+        return True, UNPAIR_MESSAGES["UNPAIRED"]
+
+    finally:
+        _close(devices)
+
+
+# Властивості результатів пошуку Windows
+AEP_SIGNAL = "System.Devices.Aep.SignalStrength"
+AEP_PAIRED = "System.Devices.Aep.IsPaired"
+AEP_PRESENT = "System.Devices.Aep.IsPresent"
+AEP_CONNECTED = "System.Devices.Aep.IsConnected"
+
+# Протоколи Bluetooth Classic і Bluetooth LE
+CLASSIC_PROTOCOL = "{e0cbf06c-cd8b-4647-bb8a-263b43f0f974}"
+LE_PROTOCOL = "{bb7bb05e-5972-42b5-94fc-76eaa7084d49}"
+
+
+def unbox_bool(value):
+    """True/False із «запакованого» значення Windows, None якщо невідомо."""
+
+    if value is None or isinstance(value, bool):
+        return value
+
+    try:
+        import winrt.system as winrt_system
+        return bool(winrt_system.unbox_boolean(value))
+    except Exception:
+        return None
+
+
+async def discover_devices(seconds=10.0):
+    """Bluetooth-пристрої так, як їх бачать Параметри Windows.
+
+    Повертає і сполучені з Windows пристрої (з позначкою, чи підключені
+    вони зараз), і несполучені поблизу, зокрема Classic-навушники
+    в режимі сполучення. Список словників
+    {"name", "address", "rssi", "paired", "connected", "device_id"}.
+    """
+
+    from winrt.windows.devices.bluetooth import BluetoothDevice, BluetoothLEDevice
+    from winrt.windows.devices.enumeration import (
+        DeviceInformation,
+        DeviceInformationKind,
+    )
+
+    from windows_device_manager import get_property, unbox_number
+
+    found = {}
+    lock = threading.Lock()
+
+    def remember(info):
+        try:
+            properties = info.properties
+
+            paired = unbox_bool(get_property(properties, AEP_PAIRED)) is True
+            connected = unbox_bool(get_property(properties, AEP_CONNECTED)) is True
+
+            # Несполучений і відсутній поблизу: лише старий запис у пам'яті Windows
+            if not paired and unbox_bool(get_property(properties, AEP_PRESENT)) is False:
+                return
+
+            # Адреса — остання в ідентифікаторі (властивість адреси «запакована»)
+            address = address_from_id(info.id)
+            if not address:
+                return
+
+            rssi = unbox_number(get_property(properties, AEP_SIGNAL))
+            if rssi is not None and rssi > 0:
+                rssi = None
+
+            with lock:
+                old = found.get(address)
+                found[address] = {
+                    "name": info.name or (old or {}).get("name", ""),
+                    "address": address,
+                    "rssi": rssi if rssi is not None else (old or {}).get("rssi"),
+                    "paired": paired or bool((old or {}).get("paired")),
+                    "connected": connected or bool((old or {}).get("connected")),
+                    "device_id": info.id,
+                }
+
+        except Exception:
+            logger.exception("Помилка обробки знайденого пристрою")
+
+    # Офіційні селектори (запускають активний пошук Classic-пристроїв)
+    # і загальний, яким користуються Параметри Windows
+    selectors = [
+        BluetoothDevice.get_device_selector_from_pairing_state(False),
+        BluetoothLEDevice.get_device_selector_from_pairing_state(False),
+        f'System.Devices.Aep.ProtocolId:="{CLASSIC_PROTOCOL}" '
+        f'OR System.Devices.Aep.ProtocolId:="{LE_PROTOCOL}"',
+    ]
+
+    watchers = []
+
+    for selector in selectors:
+
+        try:
+            watcher = DeviceInformation.create_watcher(
+                selector,
+                [AEP_SIGNAL, AEP_PAIRED, AEP_PRESENT, AEP_CONNECTED],
+                DeviceInformationKind.ASSOCIATION_ENDPOINT,
+            )
+
+            # Windows надсилає події лише за наявності всіх трьох обробників
+            watcher.add_added(lambda _w, info: remember(info))
+            watcher.add_updated(lambda _w, _update: None)
+            watcher.add_removed(lambda _w, _update: None)
+
+            watcher.start()
+            watchers.append(watcher)
+
+        except Exception as error:
+            logger.warning("Спостерігач Windows не запустився: %s", error)
+
+    try:
+        await asyncio.sleep(seconds)
+
+    finally:
+        for watcher in watchers:
+            try:
+                watcher.stop()
+            except Exception:
+                pass
+
+    with lock:
+        result = list(found.values())
+
+    logger.info(
+        "Пошук Windows: пристроїв %d, із них сполучених %d",
+        len(result), sum(1 for item in result if item["paired"])
+    )
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Повторне підключення сполученого пристрою
+# ---------------------------------------------------------------------------
+
+# Аудіослужби Classic-навушників і колонок: їх перезапуск змушує Windows
+# підключитися до пристрою (так роблять сторонні програми на кшталт ToothTray)
+AUDIO_SERVICES = (
+    ("Hands-Free", "0000111e-0000-1000-8000-00805f9b34fb"),
+    ("Headset", "00001108-0000-1000-8000-00805f9b34fb"),
+    ("Audio Sink", "0000110b-0000-1000-8000-00805f9b34fb"),
+)
+
+SERVICE_DISABLE = 0
+SERVICE_ENABLE = 1
+
+
+class _SYSTEMTIME(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_uint16) for name in (
+        "wYear", "wMonth", "wDayOfWeek", "wDay",
+        "wHour", "wMinute", "wSecond", "wMilliseconds",
+    )]
+
+
+class _BLUETOOTH_DEVICE_INFO(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", ctypes.c_uint32),
+        ("Address", ctypes.c_uint64),
+        ("ulClassofDevice", ctypes.c_uint32),
+        ("fConnected", ctypes.c_int32),
+        ("fRemembered", ctypes.c_int32),
+        ("fAuthenticated", ctypes.c_int32),
+        ("stLastSeen", _SYSTEMTIME),
+        ("stLastUsed", _SYSTEMTIME),
+        ("szName", ctypes.c_uint16 * 248),   # WCHAR[248]
+    ]
+
+
+class _GUID(ctypes.Structure):
+    _fields_ = [
+        ("Data1", ctypes.c_uint32),
+        ("Data2", ctypes.c_uint16),
+        ("Data3", ctypes.c_uint16),
+        ("Data4", ctypes.c_ubyte * 8),
+    ]
+
+
+def _make_guid(text):
+    value = uuid.UUID(text)
+    guid = _GUID()
+    guid.Data1 = value.time_low
+    guid.Data2 = value.time_mid
+    guid.Data3 = value.time_hi_version
+    guid.Data4[:] = list(value.bytes[8:])
+    return guid
+
+
+def _bthprops():
+    library = ctypes.WinDLL("bthprops.cpl")
+    library.BluetoothGetDeviceInfo.restype = ctypes.c_uint32
+    library.BluetoothSetServiceState.restype = ctypes.c_uint32
+    return library
+
+
+def restart_audio_services(address):
+    """Вимикає й одразу вмикає аудіослужби навушників, щоб Windows підключилася.
+
+    Повертає (назви перезапущених служб, код помилки або 0).
+    """
+
+    library = _bthprops()
+
+    info = _BLUETOOTH_DEVICE_INFO()
+    info.dwSize = ctypes.sizeof(_BLUETOOTH_DEVICE_INFO)
+    info.Address = address_to_int(address)
+
+    code = library.BluetoothGetDeviceInfo(None, ctypes.byref(info))
+    if code != 0:
+        return [], code
+
+    restarted = []
+
+    for name, service in AUDIO_SERVICES:
+
+        guid = _make_guid(service)
+
+        # Служби, якої в пристрою немає, вимкнути не вдасться: пропускаємо
+        if library.BluetoothSetServiceState(
+            None, ctypes.byref(info), ctypes.byref(guid), SERVICE_DISABLE
+        ) != 0:
+            continue
+
+        # Службу обов'язково вмикаємо знову (кілька спроб)
+        code = 1
+        for _attempt in range(5):
+            code = library.BluetoothSetServiceState(
+                None, ctypes.byref(info), ctypes.byref(guid), SERVICE_ENABLE
+            )
+            if code == 0:
+                break
+            time.sleep(0.5)
+
+        if code != 0:
+            logger.error("Служба %s для %s не ввімкнулася: %s", name, address, code)
+            return restarted, code
+
+        restarted.append(name)
+
+    return restarted, 0
+
+
+async def _wait_connected(device, seconds):
+    from winrt.windows.devices.bluetooth import BluetoothConnectionStatus
+
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if device.connection_status == BluetoothConnectionStatus.CONNECTED:
+            return True
+        await asyncio.sleep(0.5)
+    return device.connection_status == BluetoothConnectionStatus.CONNECTED
+
+
+NOT_CONNECTED_MESSAGE = (
+    "Windows не змогла підключитися. Увімкніть пристрій, тримайте його поруч "
+    "і спробуйте ще раз."
+)
+
+
+async def reconnect_device(address):
+    """Підключає вже сполучений пристрій. Повертає (успіх, повідомлення)."""
+
+    from winrt.windows.devices.bluetooth import (
+        BluetoothCacheMode,
+        BluetoothConnectionStatus,
+        BluetoothDevice,
+        BluetoothLEDevice,
+    )
+
+    value = address_to_int(address)
+
+    # Classic: навушники, колонки, геймпади
+    classic = None
+    try:
+        classic = await BluetoothDevice.from_bluetooth_address_async(value)
+    except Exception as error:
+        logger.info("Classic недоступний для %s: %s", address, error)
+
+    if classic is not None and classic.device_information.pairing.is_paired:
+        try:
+            if classic.connection_status == BluetoothConnectionStatus.CONNECTED:
+                return True, "Пристрій уже підключено."
+
+            restarted, code = await asyncio.to_thread(restart_audio_services, address)
+            logger.info("Перепідключення %s: служби %s, код %s", address, restarted, code)
+
+            if code != 0:
+                return False, (
+                    f"Windows не дала перезапустити аудіослужби (код {code}). "
+                    "Спробуйте через Параметри Windows."
+                )
+
+            if not restarted:
+                return False, (
+                    "Цей пристрій підключається сам: увімкніть його або натисніть "
+                    "на ньому кнопку."
+                )
+
+            if await _wait_connected(classic, 15):
+                return True, "Пристрій підключено."
+            return False, NOT_CONNECTED_MESSAGE
+
+        finally:
+            classic.close()
+
+    if classic is not None:
+        classic.close()
+
+    # BLE: мишки, клавіатури, браслети. Запит служб змушує Windows підключитися
+    le = None
+    try:
+        le = await BluetoothLEDevice.from_bluetooth_address_async(value)
+    except Exception as error:
+        logger.info("BLE недоступний для %s: %s", address, error)
+
+    if le is None or not le.device_information.pairing.is_paired:
+        if le is not None:
+            le.close()
+        return False, "Пристрій не сполучений з Windows. Натисніть «Підключити», щоб сполучити."
+
+    try:
+        if le.connection_status == BluetoothConnectionStatus.CONNECTED:
+            return True, "Пристрій уже підключено."
+
+        try:
+            await le.get_gatt_services_async(BluetoothCacheMode.UNCACHED)
+        except Exception as error:
+            logger.info("Запит служб BLE %s: %s", address, error)
+
+        if await _wait_connected(le, 10):
+            return True, "Пристрій підключено."
+        return False, NOT_CONNECTED_MESSAGE
+
+    finally:
+        le.close()
+
+
+async def _paired_addresses():
+
+    from winrt.windows.devices.bluetooth import BluetoothDevice, BluetoothLEDevice
+    from winrt.windows.devices.enumeration import DeviceInformation
+
+    addresses = set()
+
+    for device_class in (BluetoothLEDevice, BluetoothDevice):
+
+        selector = device_class.get_device_selector_from_pairing_state(True)
+        infos = await DeviceInformation.find_all_async_aqs_filter(selector)
+
+        for info in infos:
+            address = address_from_id(info.id)
+            if address:
+                addresses.add(address)
+
+    return addresses
+
+
+def get_paired_addresses():
+    """Адреси всіх сполучених з Windows пристроїв (AA:BB:...), або None при помилці."""
+
+    try:
+        return asyncio.run(_paired_addresses())
+    except Exception as error:
+        logger.warning("Не вдалося отримати сполучені пристрої: %s", error)
+        return None
+
+
+class PairingThread(QThread):
+    """Фонове сполучення («pair»), підключення («reconnect») або видалення («unpair»)."""
+
+    pin_shown = Signal(str)
+    done = Signal(bool, str)
+
+    def __init__(self, action, address, device_id=None, parent=None):
+        super().__init__(parent)
+        self.action = action
+        self.address = address
+        self.device_id = device_id
+
+    def run(self):
+
+        try:
+            if self.action == "pair":
+                ok, message = asyncio.run(
+                    pair_device(self.address, self.pin_shown.emit, self.device_id)
+                )
+            elif self.action == "reconnect":
+                ok, message = asyncio.run(reconnect_device(self.address))
+            else:
+                ok, message = asyncio.run(unpair_device(self.address))
+
+        except Exception as error:
+            logger.exception("Помилка дії %s для %s", self.action, self.address)
+            ok, message = False, f"Помилка Windows: {error}"
+
+        self.done.emit(ok, message)

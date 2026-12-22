@@ -5,7 +5,7 @@
 # з його спільним станом (self.settings, self.theme_colors() тощо),
 # тому його методи не викликають напряму — лише через self у BluetoothMonitor.
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -19,18 +19,25 @@ from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
     CardWidget,
+    Action,
     FluentIcon,
     IconWidget,
+    InfoBar,
+    InfoBarPosition,
+    MessageBox,
     PillPushButton,
     PrimaryPushButton,
     SimpleCardWidget,
     SmoothScrollArea,
+    RoundMenu,
     StrongBodyLabel,
     TitleLabel,
+    TransparentToolButton,
 )
 from winotify import Notification, audio
 
 from app_theme import THEMES, battery_color
+from bt_pairing import PairingThread, is_bluetooth_address
 from device_icons import DEFAULT_KIND, detect_device_type, device_pixmap
 from tray_icon import make_tray_icon, taskbar_is_light
 from widgets import WindowsMonitorThread
@@ -119,7 +126,7 @@ def muted(label, size=None):
 
 
 def page_header(title_text, subtitle_label, button):
-    """Рядок заголовка: назва й підпис ліворуч, кнопка праворуч."""
+    """Рядок заголовка: назва й підпис ліворуч, кнопка (або кілька) праворуч."""
 
     row = QHBoxLayout()
     row.setSpacing(16)
@@ -138,8 +145,11 @@ def page_header(title_text, subtitle_label, button):
 
     row.addLayout(text, 1)
 
-    if button is not None:
-        row.addWidget(button, 0, Qt.AlignmentFlag.AlignBottom)
+    buttons = button if isinstance(button, (list, tuple)) else [button]
+
+    for item in buttons:
+        if item is not None:
+            row.addWidget(item, 0, Qt.AlignmentFlag.AlignBottom)
 
     return row
 
@@ -228,7 +238,15 @@ class DevicesPageMixin:
 
         row.addLayout(battery_box)
 
+        # Меню дій з пристроєм: «Забути пристрій», «Прибрати зі списку»
+        more_button = TransparentToolButton(FluentIcon.MORE)
+        more_button.setFixedSize(32, 32)
+        more_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        more_button.setToolTip("Дії з пристроєм")
+        row.addWidget(more_button, 0, Qt.AlignmentFlag.AlignVCenter)
+
         return card, {
+            "more": more_button,
             "type_icon": type_icon_label,
             "name": name_label,
             "status": status_label,
@@ -321,6 +339,10 @@ class DevicesPageMixin:
         self.mouse_widgets = {}
         self.device_cards = {}
         self.card_connected = {}
+        self.card_devices = {}
+
+        # Видалення пристрою з Windows, що виконується зараз
+        self.unpair_thread = None
 
         # Сповіщення про низький заряд: картка з трьома порогами
         notify_card = SimpleCardWidget()
@@ -628,6 +650,7 @@ class DevicesPageMixin:
                 self.mouse_widgets.pop(key, None)
                 self.card_connected.pop(key, None)
                 self.card_state.pop(key, None)
+                self.card_devices.pop(key, None)
 
                 self.cards_layout.removeWidget(card)
                 self.disconnected_layout.removeWidget(card)
@@ -646,6 +669,10 @@ class DevicesPageMixin:
                 self.device_cards[key] = card
                 self.mouse_widgets[key] = widgets
 
+                widgets["more"].clicked.connect(
+                    lambda _=False, k=key: self.show_card_menu(k)
+                )
+
                 # Зберігаємо сумісність зі старими посиланнями
                 if name == "PG Superfight":
 
@@ -656,6 +683,9 @@ class DevicesPageMixin:
 
             widgets = self.mouse_widgets[key]
             card = self.device_cards[key]
+
+            # Дані пристрою для меню «⋯»
+            self.card_devices[key] = device
 
             connected = device.get("status") == "Connected"
             address = device.get("address", "--")
@@ -811,6 +841,109 @@ class DevicesPageMixin:
             device for device in saved_devices
             if isinstance(device, dict) and device.get("address")
         ]
+
+    def show_card_menu(self, key):
+        """Меню кнопки «⋯» на картці пристрою."""
+
+        device = self.card_devices.get(key)
+        widgets = self.mouse_widgets.get(key)
+
+        if device is None or widgets is None:
+            return
+
+        name = device.get("name") or "Пристрій"
+        address = str(device.get("address") or "")
+        saved = address_key(address) in {
+            address_key(item["address"]) for item in self.saved_device_list()
+        }
+
+        menu = RoundMenu(parent=self)
+        self.style_menu(menu)
+
+        forget = Action(FluentIcon.DELETE, "Забути пристрій")
+        forget.setEnabled(
+            is_bluetooth_address(address)
+            and (self.unpair_thread is None or not self.unpair_thread.isRunning())
+        )
+        forget.triggered.connect(
+            lambda _=False: self.confirm_forget_device(name, address)
+        )
+        menu.addAction(forget)
+
+        if saved:
+            remove = Action(FluentIcon.REMOVE, "Прибрати зі списку")
+            remove.triggered.connect(
+                lambda _=False: self.remove_saved_device(address, name)
+            )
+            menu.addAction(remove)
+
+        button = widgets["more"]
+        menu.exec(button.mapToGlobal(QPoint(0, button.height())))
+
+    def confirm_forget_device(self, name, address):
+
+        box = MessageBox(
+            f"Забути {name}?",
+            "Пристрій буде видалено з Windows і з цього списку. "
+            "Щоб користуватися ним знову, його треба буде підключити заново: "
+            "у вкладці «Пошук» або в Параметрах Windows.",
+            self,
+        )
+        box.yesButton.setText("Забути")
+        box.cancelButton.setText("Скасувати")
+
+        if not box.exec():
+            return
+
+        thread = PairingThread("unpair", address)
+        thread.done.connect(
+            lambda ok, message, n=name, a=address: self.forget_finished(n, a, ok, message)
+        )
+        thread.finished.connect(thread.deleteLater)
+
+        self.unpair_thread = thread
+        thread.start()
+
+    def forget_finished(self, name, address, ok, message):
+
+        self.unpair_thread = None
+
+        if ok:
+            self.remove_saved_device(address, name, quiet=True)
+            InfoBar.success(
+                name, message, parent=self,
+                position=InfoBarPosition.TOP_RIGHT, duration=4000,
+            )
+        else:
+            InfoBar.error(
+                name, message, parent=self,
+                position=InfoBarPosition.TOP_RIGHT, duration=6000,
+            )
+
+        # Windows відключає пристрій не миттєво: оновлюємо картки трохи згодом
+        QTimer.singleShot(1500, self.refresh_windows_devices)
+
+    def remove_saved_device(self, address, name="", quiet=False):
+        """Прибирає пристрій зі списку, доданого у вкладці «Пошук»."""
+
+        key = address_key(address)
+        saved = self.saved_device_list()
+        kept = [item for item in saved if address_key(item["address"]) != key]
+
+        if len(kept) != len(saved):
+            self.settings.setValue("saved_devices", kept)
+
+        self.redraw_last_devices()
+
+        # У таблиці пошуку пристрій знову можна додати
+        if getattr(self, "last_scan_devices", None) is not None:
+            self.display_devices(self.last_scan_devices)
+
+        if not quiet:
+            InfoBar.info(
+                name or "Пристрій", "Прибрано зі списку.", parent=self,
+                position=InfoBarPosition.TOP_RIGHT, duration=3000,
+            )
 
     def show_windows_error(self, error):
 

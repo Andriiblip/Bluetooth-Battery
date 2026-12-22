@@ -5,11 +5,12 @@
 
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
+    QVBoxLayout,
     QHeaderView,
     QLabel,
     QTableWidgetItem,
@@ -28,11 +29,35 @@ from qfluentwidgets import (
 )
 
 from app_theme import battery_color
+from bt_pairing import PairingThread, is_bluetooth_address
 from device_manager import BluetoothScanner
 from page_devices import POLL_INTERVAL_MS, make_scroll_page, muted, page_header
 
 SCAN_TEXT = "Почати пошук"
 SCANNING_TEXT = "Виконується пошук..."
+
+PAIR_TEXT = "Підключити"
+PAIRING_TEXT = "Підключення..."
+
+
+def device_state(device):
+    """Стан пристрою для таблиці: (текст, чи показувати зелену крапку)."""
+
+    if device.get("connected") is True:
+        return "Підключено", True
+    if device.get("paired") is True:
+        return "Сполучено · не підключено", False
+    if device.get("paired") is False:
+        return "Не сполучено", False
+    return "", False
+
+# Сторінка Bluetooth у Параметрах Windows
+WINDOWS_BLUETOOTH_URL = "ms-settings:bluetooth"
+
+
+def open_windows_bluetooth():
+    """Відкриває Параметри Windows → Bluetooth і пристрої."""
+    QDesktopServices.openUrl(QUrl(WINDOWS_BLUETOOTH_URL))
 
 UNKNOWN_ADDRESS = "Невідома адреса"
 UNNAMED_DEVICE = "Без назви"
@@ -125,8 +150,21 @@ class SearchPageMixin:
         self.scanner_scroll, layout = make_scroll_page(self.scanner_page)
 
         subtitle = muted(CaptionLabel(
-            "Знайдіть Bluetooth-пристрої поблизу й додайте їх до списку"
+            "Знайдіть пристрої поблизу й підключіть або додайте їх"
         ), 14)
+        subtitle.setWordWrap(True)
+
+        # Сполучення, що виконується зараз (одне за раз)
+        self.pair_thread = None
+        self.pairing_address = None
+
+        self.windows_bt_button = PushButton(
+            FluentIcon.BLUETOOTH, "Параметри Bluetooth"
+        )
+        self.windows_bt_button.setMinimumHeight(32)
+        self.windows_bt_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.windows_bt_button.setToolTip("Відкрити Bluetooth у Параметрах Windows")
+        self.windows_bt_button.clicked.connect(open_windows_bluetooth)
 
         self.scan_button = BusyPrimaryButton(FluentIcon.SEARCH, SCAN_TEXT)
         self.scan_button.setObjectName("scanButton")
@@ -134,7 +172,9 @@ class SearchPageMixin:
         self.scan_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.scan_button.clicked.connect(self.start_scan)
 
-        layout.addLayout(page_header("Пошук", subtitle, self.scan_button))
+        layout.addLayout(page_header(
+            "Пошук", subtitle, (self.windows_bt_button, self.scan_button)
+        ))
 
         self.scan_status = muted(CaptionLabel("Готовий до пошуку"))
         layout.addWidget(self.scan_status)
@@ -170,7 +210,7 @@ class SearchPageMixin:
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(3, 120)
+        self.table.setColumnWidth(3, 150)
         header.setDefaultAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         )
@@ -179,8 +219,8 @@ class SearchPageMixin:
         layout.addWidget(self.table, 1)
 
         hint = muted(CaptionLabel(
-            "Додані пристрої з'являться у вкладці «Пристрої», "
-            "навіть коли вони не підключені."
+            "«Підключити» сполучає новий пристрій з Windows або підключає вже сполучений. "
+            "Новий пристрій спершу переведіть у режим сполучення."
         ))
         layout.addWidget(hint)
 
@@ -328,13 +368,38 @@ class SearchPageMixin:
 
             rssi = device.get("rssi")
 
-            # Назва
-            name_item = QTableWidgetItem(name)
-
-            if name == UNNAMED_DEVICE:
-                name_item.setForeground(QColor(tc["secondary"]))
-
+            # Назва і під нею стан пристрою в Windows
+            name_item = QTableWidgetItem("")
+            name_item.setData(Qt.ItemDataRole.UserRole, name)
             self.table.setItem(row, 0, name_item)
+
+            name_cell = QWidget()
+            name_layout = QVBoxLayout(name_cell)
+            name_layout.setContentsMargins(16, 6, 8, 6)
+            name_layout.setSpacing(1)
+
+            name_label = QLabel(name)
+            name_label.setStyleSheet(
+                f"color: {tc['secondary'] if name == UNNAMED_DEVICE else tc['text']}; "
+                "font-size: 14px; background: transparent;"
+            )
+            name_layout.addWidget(name_label)
+
+            state_text, state_on = device_state(device)
+
+            if state_text:
+                dot = (
+                    f"<span style='color: {tc['connected']};'>●</span> "
+                    if state_on else ""
+                )
+                state_label = QLabel(f"{dot}{state_text}")
+                state_label.setTextFormat(Qt.TextFormat.RichText)
+                state_label.setStyleSheet(
+                    f"color: {tc['secondary']}; font-size: 12px; background: transparent;"
+                )
+                name_layout.addWidget(state_label)
+
+            self.table.setCellWidget(row, 0, name_cell)
 
             # Адреса моноширинним шрифтом
             address_item = QTableWidgetItem(address)
@@ -377,7 +442,16 @@ class SearchPageMixin:
             action_layout.setContentsMargins(8, 0, 12, 0)
             action_layout.addStretch()
 
-            if address.upper() in added:
+            # «Підключити»: сполучити новий пристрій або підключити сполучений
+            pair_action = None
+
+            if is_bluetooth_address(address):
+                if device.get("paired") is False:
+                    pair_action = "pair"
+                elif device.get("paired") is True and device.get("connected") is False:
+                    pair_action = "reconnect"
+
+            if pair_action is None and address.upper() in added:
 
                 done = QLabel(
                     f"<span style='color: {tc['connected']};'>✓</span> Додано"
@@ -387,6 +461,25 @@ class SearchPageMixin:
                     f"color: {tc['secondary']}; font-size: 13px; background: transparent;"
                 )
                 action_layout.addWidget(done)
+
+            elif pair_action is not None:
+
+                busy = (
+                    self.pairing_address is not None
+                    and self.pairing_address.upper() == address.upper()
+                )
+
+                pair_button = PrimaryPushButton(
+                    PAIRING_TEXT if busy else PAIR_TEXT
+                )
+                pair_button.setFixedHeight(28)
+                pair_button.setCursor(Qt.CursorShape.PointingHandCursor)
+                pair_button.setEnabled(self.pairing_address is None)
+                pair_button.clicked.connect(
+                    lambda _=False, n=name, a=address, i=device.get("device_id"), act=pair_action:
+                        self.pair_from_search(n, a, i, act)
+                )
+                action_layout.addWidget(pair_button)
 
             else:
 
@@ -401,6 +494,68 @@ class SearchPageMixin:
 
             self.table.setItem(row, 3, QTableWidgetItem(""))
             self.table.setCellWidget(row, 3, action_cell)
+
+        # Після перезаповнення таблиця інколи лишає віджети клітинок зі старим
+        # зсувом (кнопки й сигнал «з'їжджають» вниз до зміни розміру вікна).
+        # Перерахунок розкладки ставить їх точно в центр рядків
+        self.table.doItemsLayout()
+        QTimer.singleShot(0, self.table.doItemsLayout)
+
+    def pair_from_search(self, name, address, device_id=None, action="pair"):
+        """«Підключити»: сполучає новий пристрій з Windows або підключає вже сполучений."""
+
+        if self.pair_thread is not None and self.pair_thread.isRunning():
+            return
+
+        self.pairing_address = address
+        self.scan_status.setText(
+            f"Підключення {name}... Якщо пристрій попросить, підтвердьте на ньому."
+        )
+
+        # Кнопки рядків: ця показує «Підключення...», інші неактивні
+        if self.last_scan_devices is not None:
+            self.display_devices(self.last_scan_devices)
+
+        thread = PairingThread(action, address, device_id)
+        thread.pin_shown.connect(
+            lambda pin, n=name: self.scan_status.setText(
+                f"{n}: введіть або звірте на пристрої PIN {pin}"
+            )
+        )
+        thread.done.connect(
+            lambda ok, message, n=name, a=address: self.pair_finished(n, a, ok, message)
+        )
+        thread.finished.connect(thread.deleteLater)
+
+        self.pair_thread = thread
+        thread.start()
+
+    def pair_finished(self, name, address, ok, message):
+
+        self.pair_thread = None
+        self.pairing_address = None
+
+        if ok:
+            # Позначаємо пристрій як сполучений і додаємо до списку
+            for device in self.last_scan_devices or []:
+                if str(device.get("address", "")).upper() == address.upper():
+                    device["paired"] = True
+                    if "підключено" in message.lower():
+                        device["connected"] = True
+
+            self.add_device(name, address)
+
+            # Пристрій підключається кілька секунд: тоді оновлюємо картки
+            QTimer.singleShot(3000, self.refresh_windows_devices)
+
+            self.scan_status.setText(
+                f"{name}: {message} Він з'явиться у вкладці «Пристрої»."
+            )
+        else:
+            if self.last_scan_devices is not None:
+                self.display_devices(self.last_scan_devices)
+
+            self.scan_status.setText(f"{name}: {message}")
 
     def show_scan_error(self, error):
 
