@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import (
     QTimer,
     QSettings,
-    QPoint,
     QSize,
 )
 
@@ -41,7 +40,7 @@ from qfluentwidgets import (
 
 from app_theme import ACCENT_COLOR, GLASS_OPACITY, THEME_ACCENTS, THEMES
 from device_icons import detect_device_type
-from tray_popup import TrayPopup
+from tray_popup import TrayPopup, popup_position
 
 from page_devices import DevicesPageMixin, POLL_INTERVAL_MS, update_muted_colors
 from page_search import SearchPageMixin
@@ -505,24 +504,31 @@ class BluetoothMonitor(
 
         elif reason == QSystemTrayIcon.ActivationReason.Context:
             pos = QCursor.pos()
-            screen = QGuiApplication.screenAt(pos)
+            QTimer.singleShot(100, lambda: self.show_tray_menu(pos))
 
-            # Панель задач зазвичай унизу: меню розгортається вгору від курсора
-            pull_up = (
-                screen is None
-                or pos.y() > screen.availableGeometry().center().y()
-            )
+    def show_tray_menu(self, cursor):
+        """Меню трею (ПКМ): на тій самій висоті, що й віконце (ЛКМ)."""
 
-            QTimer.singleShot(
-                100,
-                lambda: self.tray_menu.exec(
-                    QPoint(pos),
-                    aniType=(
-                        MenuAnimationType.PULL_UP if pull_up
-                        else MenuAnimationType.DROP_DOWN
-                    )
-                )
-            )
+        menu = self.tray_menu
+        screen = QGuiApplication.screenAt(cursor) or QGuiApplication.primaryScreen()
+        available = screen.availableGeometry()
+
+        # Місце рахуємо для видимої частини меню, без полів під тінь
+        pos = popup_position(cursor, menu.view.size(), available)
+
+        # Бібліотека сама зсуває меню відносно переданої точки
+        # (на 10 px униз або на 4 px угору): враховуємо це й поля
+        top = pos.y() - menu.layout().contentsMargins().top()
+
+        # Панель задач зазвичай унизу: меню розгортається вгору
+        if cursor.y() > available.center().y():
+            pos.setY(top + menu.height() - 10)
+            animation = MenuAnimationType.PULL_UP
+        else:
+            pos.setY(top + 4)
+            animation = MenuAnimationType.DROP_DOWN
+
+        menu.exec(pos, aniType=animation)
 
     def mark_updated(self):
         # Час останнього оновлення: у заголовку вкладки й у віконці трею
