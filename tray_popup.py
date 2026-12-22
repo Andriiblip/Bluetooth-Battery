@@ -3,19 +3,16 @@
 
 import time
 
-from PySide6.QtCore import QByteArray, Qt, QPoint, QRectF, QSize, Signal
+from PySide6.QtCore import Qt, QPoint, QRectF, QSize, Signal
 from PySide6.QtGui import (
     QColor,
     QCursor,
     QFontMetrics,
     QGuiApplication,
-    QIcon,
     QPainter,
     QPainterPath,
     QPen,
-    QPixmap,
 )
-from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -26,6 +23,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from qfluentwidgets import FluentIcon
 
 from app_theme import battery_color
 from device_icons import device_pixmap
@@ -297,9 +296,11 @@ class TrayPopup(QWidget):
         settings_button = QToolButton()
         settings_button.setToolTip("Налаштування")
         settings_button.setFixedSize(32, 32)
+        # Той самий значок, що й у вкладки «Налаштування» у вікні програми
         settings_button.setIcon(
-            _gear_icon(colors["text"], dpr)
+            FluentIcon.SETTING.icon(color=QColor(colors["text"]))
         )
+        settings_button.setIconSize(QSize(16, 16))
         settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
         settings_button.setStyleSheet(f"""
             QToolButton {{
@@ -442,30 +443,3 @@ class TrayPopup(QWidget):
     def _on_settings(self):
         self.hide()
         self.settings_requested.emit()
-
-
-def _gear_icon(color, dpr):
-    """Значок шестерні для кнопки налаштувань."""
-
-    svg = (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" '
-        f'stroke="{color}" stroke-width="1.2" stroke-linecap="round">'
-        '<circle cx="8" cy="8" r="2.2"/>'
-        '<path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4'
-        'M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg>'
-    )
-
-    renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
-
-    pixels = max(1, int(round(16 * dpr)))
-    pixmap = QPixmap(pixels, pixels)
-    pixmap.fill(Qt.GlobalColor.transparent)
-
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    renderer.render(painter)
-    painter.end()
-
-    pixmap.setDevicePixelRatio(dpr)
-
-    return QIcon(pixmap)
