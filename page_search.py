@@ -20,6 +20,9 @@ from qfluentwidgets import (
     CaptionLabel,
     FluentIcon,
     FluentIconBase,
+    InfoBar,
+    InfoBarPosition,
+    MessageBoxBase,
     PrimaryPushButton,
     PushButton,
     TableWidget,
@@ -103,6 +106,58 @@ class SignalBars(QWidget):
             )
 
 
+class AddDeviceDialog(MessageBoxBase):
+    """Вікно «Додати пристрій» поверх головного вікна: пошук і підключення.
+
+    Вміст (сторінка пошуку) один і той самий, вікно лише тимчасово його
+    показує, а після закриття повертає головному вікну.
+    """
+
+    def __init__(self, content, owner, colors=None):
+        super().__init__(owner)
+
+        self.content = content
+        self.owner = owner
+
+        self.viewLayout.setContentsMargins(0, 0, 0, 0)
+        content.setParent(self.widget)
+        self.viewLayout.addWidget(content)
+        content.show()
+
+        width = max(700, min(940, owner.width() - 60))
+        height = max(460, min(640, owner.height() - 80))
+        self.widget.setFixedSize(width, height)
+
+        # Лише кнопка «Закрити» праворуч
+        self.yesButton.hide()
+        self.cancelButton.setText("Закрити")
+        self.cancelButton.setMinimumWidth(120)
+        self.buttonLayout.insertStretch(0, 1)
+        self.buttonLayout.setStretchFactor(self.cancelButton, 0)
+
+        # Мідна тема: бібліотека знає лише світлий і темний фон вікна
+        if colors is not None:
+            self.widget.setStyleSheet(
+                f"#centerWidget {{ background-color: {colors['popup']}; "
+                f"border: 1px solid {colors['border']}; border-radius: 10px; }}"
+            )
+            self.buttonGroup.setStyleSheet(
+                f"QFrame {{ background-color: {colors['popup_footer']}; "
+                f"border: none; border-top: 1px solid {colors['border']}; "
+                "border-bottom-left-radius: 10px; border-bottom-right-radius: 10px; }"
+                f"QPushButton {{ background-color: {colors['hover']}; color: {colors['text']}; "
+                f"border: 1px solid {colors['border']}; border-radius: 5px; padding: 5px 12px; }}"
+                f"QPushButton:hover {{ background-color: {colors['card']}; }}"
+            )
+
+    def done(self, code):
+        # Повертаємо сторінку пошуку головному вікну для наступного відкриття
+        self.viewLayout.removeWidget(self.content)
+        self.content.setParent(self.owner)
+        self.content.hide()
+        super().done(code)
+
+
 class BusyPrimaryButton(PrimaryPushButton):
     """Акцентна кнопка, яка у вимкненому стані не тьмяніє.
 
@@ -149,8 +204,11 @@ class SearchPageMixin:
 
         self.scanner_scroll, layout = make_scroll_page(self.scanner_page)
 
+        # У вікні «Додати пристрій» відступи менші, ніж на сторінці
+        layout.setContentsMargins(28, 24, 28, 8)
+
         subtitle = muted(CaptionLabel(
-            "Знайдіть пристрої поблизу й підключіть або додайте їх"
+            "Увімкніть на пристрої режим сполучення й натисніть «Підключити»"
         ), 14)
         subtitle.setWordWrap(True)
 
@@ -172,8 +230,11 @@ class SearchPageMixin:
         self.scan_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.scan_button.clicked.connect(self.start_scan)
 
+        # Вікно «Додати пристрій», коли воно відкрите
+        self.add_device_dialog = None
+
         layout.addLayout(page_header(
-            "Пошук", subtitle, (self.windows_bt_button, self.scan_button)
+            "Додати пристрій", subtitle, (self.windows_bt_button, self.scan_button)
         ))
 
         self.scan_status = muted(CaptionLabel("Готовий до пошуку"))
@@ -222,6 +283,7 @@ class SearchPageMixin:
             "«Підключити» сполучає новий пристрій з Windows або підключає вже сполучений. "
             "Новий пристрій спершу переведіть у режим сполучення."
         ))
+        hint.setWordWrap(True)
         layout.addWidget(hint)
 
     def start_scan(self):
@@ -501,6 +563,24 @@ class SearchPageMixin:
         self.table.doItemsLayout()
         QTimer.singleShot(0, self.table.doItemsLayout)
 
+    def open_add_device_dialog(self):
+        """Кнопка «Додати пристрій» на вкладці «Пристрої»."""
+
+        if self.add_device_dialog is not None:
+            return
+
+        colors = self.theme_colors() if self.theme_key() == "copper" else None
+        dialog = AddDeviceDialog(self.scanner_page, self, colors)
+        self.add_device_dialog = dialog
+
+        # Пошук запускається одразу: зазвичай вікно відкривають саме для нього
+        QTimer.singleShot(0, self.start_scan)
+
+        try:
+            dialog.exec()
+        finally:
+            self.add_device_dialog = None
+
     def pair_from_search(self, name, address, device_id=None, action="pair"):
         """«Підключити»: сполучає новий пристрій з Windows або підключає вже сполучений."""
 
@@ -551,6 +631,15 @@ class SearchPageMixin:
             self.scan_status.setText(
                 f"{name}: {message} Він з'явиться у вкладці «Пристрої»."
             )
+
+            # Пристрій підключено: закриваємо вікно й показуємо результат
+            dialog = self.add_device_dialog
+            if dialog is not None:
+                QTimer.singleShot(1200, dialog.accept)
+                InfoBar.success(
+                    name, f"{message} Пристрій додано до списку.", parent=self,
+                    position=InfoBarPosition.TOP_RIGHT, duration=5000,
+                )
         else:
             if self.last_scan_devices is not None:
                 self.display_devices(self.last_scan_devices)

@@ -171,7 +171,12 @@ class BluetoothMonitor(
         self.tray_popup = TrayPopup()
         self.tray_popup.open_requested.connect(self.show_window)
         self.tray_popup.settings_requested.connect(self.show_settings_page)
-        self.tray_icon.activated.connect(self.on_tray_activated)
+        # Значок програми в треї видно, лише коли немає жодного значка
+        # пристрою (нічого не підключено): тоді через нього можна відкрити
+        # програму. Будь-який клік по ньому відкриває вікно
+        self.tray_icon.setToolTip("Bluetooth Battery: немає підключених пристроїв")
+        self.tray_icon.activated.connect(self.on_app_tray_activated)
+        self.tray_icon.show()
 
         # Автоматичне оновлення кожні 30 секунд
         self.refresh_timer = QTimer(self)
@@ -209,11 +214,10 @@ class BluetoothMonitor(
             "Пристрої"
         )
 
-        self.addSubInterface(
-            self.scanner_page,
-            FluentIcon.SEARCH,
-            "Пошук"
-        )
+        # Пошук більше не окрема вкладка: він відкривається вікном
+        # «Додати пристрій» з вкладки «Пристрої»
+        self.scanner_page.setParent(self)
+        self.scanner_page.hide()
 
         self.addSubInterface(
             self.settings_page,
@@ -471,6 +475,25 @@ class BluetoothMonitor(
             app_pixmap,
             updated_text=self.last_update_text,
         )
+
+    def on_app_tray_activated(self, reason):
+        """Значок програми (нічого не підключено): ЛКМ чи ПКМ відкриває вікно."""
+
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+            QSystemTrayIcon.ActivationReason.Context,
+        ):
+            self.tray_popup.hide()
+            self.show_window()
+
+    def update_app_tray_visibility(self):
+        """Показує значок програми в треї, коли немає значків пристроїв."""
+
+        if getattr(self, "force_quit", False):
+            return
+
+        self.tray_icon.setVisible(not self.device_tray_icons)
 
     def on_tray_activated(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.Trigger:

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QProgressBar,
+    QSizePolicy,
     QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
@@ -27,6 +28,7 @@ from qfluentwidgets import (
     MessageBox,
     PillPushButton,
     PrimaryPushButton,
+    PushButton,
     SimpleCardWidget,
     SmoothScrollArea,
     RoundMenu,
@@ -54,6 +56,9 @@ FAST_POLL_DELAYS_MS = [3000, 6000, 10000]
 
 # Ширина смужки заряду в картці
 CARD_BAR_WIDTH = 180
+
+# Висота картки пристрою (пікселі): не залежить від розміру вікна
+DEVICE_CARD_HEIGHT = 68
 
 
 def make_scroll_page(page):
@@ -179,7 +184,9 @@ class DevicesPageMixin:
 
         card = SimpleCardWidget()
         card.setObjectName("deviceCard")
-        card.setMinimumHeight(72)
+
+        # Однакова висота картки за будь-якого розміру вікна
+        card.setFixedHeight(DEVICE_CARD_HEIGHT)
 
         row = QHBoxLayout(card)
         row.setContentsMargins(20, 14, 20, 14)
@@ -261,6 +268,12 @@ class DevicesPageMixin:
         # Час останнього оновлення під заголовком
         self.windows_status = muted(CaptionLabel(""), 14)
 
+        # Пошук і підключення нових пристроїв (вікно «Додати пристрій»)
+        self.add_device_button = PushButton(FluentIcon.ADD, "Додати пристрій")
+        self.add_device_button.setMinimumHeight(32)
+        self.add_device_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.add_device_button.clicked.connect(self.open_add_device_dialog)
+
         self.refresh_button = PrimaryPushButton("Оновити")
         self.refresh_button.setMinimumHeight(32)
         self.refresh_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -281,7 +294,11 @@ class DevicesPageMixin:
         )
 
         layout.addLayout(
-            page_header("Пристрої", self.windows_status, self.refresh_button)
+            page_header(
+                "Пристрої",
+                self.windows_status,
+                (self.add_device_button, self.refresh_button)
+            )
         )
 
         # Підключені пристрої: завжди видно
@@ -289,10 +306,16 @@ class DevicesPageMixin:
         layout.addSpacing(4)
         layout.addWidget(connected_title)
 
-        self.cards_layout = QVBoxLayout()
+        # Контейнер карток займає рівно стільки місця, скільки самі картки:
+        # вільне місце вікна лишається внизу сторінки, а не між блоками
+        self.cards_container = QWidget()
+        self.cards_container.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
+        )
+        self.cards_layout = QVBoxLayout(self.cards_container)
+        self.cards_layout.setContentsMargins(0, 0, 0, 0)
         self.cards_layout.setSpacing(4)
-        self.cards_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-        layout.addLayout(self.cards_layout)
+        layout.addWidget(self.cards_container)
 
         # Не підключені пристрої: рядок, що розгортає список
         self.disconnected_expanded = self.settings.value(
@@ -328,8 +351,8 @@ class DevicesPageMixin:
         )
         self.disconnected_layout.setContentsMargins(0, 0, 0, 0)
         self.disconnected_layout.setSpacing(4)
-        self.disconnected_layout.setAlignment(
-            Qt.AlignmentFlag.AlignTop
+        self.disconnected_container.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
         )
         layout.addWidget(self.disconnected_container)
 
@@ -825,6 +848,9 @@ class DevicesPageMixin:
                 del self.device_tray_icons[key]
                 self.tray_state.pop(key, None)
 
+        # Немає жодного значка пристрою: показуємо значок програми
+        self.update_app_tray_visibility()
+
     def saved_device_list(self):
         """Пристрої, додані у вкладці «Пошук»: [{"name", "address"}, ...]."""
 
@@ -860,6 +886,17 @@ class DevicesPageMixin:
         menu = RoundMenu(parent=self)
         self.style_menu(menu)
 
+        busy = self.unpair_thread is not None and self.unpair_thread.isRunning()
+
+        if not self.card_connected.get(key) and is_bluetooth_address(address):
+            connect = Action(FluentIcon.CONNECT, "Підключити")
+            connect.setEnabled(not busy)
+            connect.triggered.connect(
+                lambda _=False: self.reconnect_from_card(name, address)
+            )
+            menu.addAction(connect)
+            menu.addSeparator()
+
         forget = Action(FluentIcon.DELETE, "Забути пристрій")
         forget.setEnabled(
             is_bluetooth_address(address)
@@ -879,6 +916,41 @@ class DevicesPageMixin:
 
         button = widgets["more"]
         menu.exec(button.mapToGlobal(QPoint(0, button.height())))
+
+    def reconnect_from_card(self, name, address):
+        """«Підключити» з меню картки: повторне підключення сполученого пристрою."""
+
+        thread = PairingThread("reconnect", address)
+        thread.done.connect(
+            lambda ok, message, n=name: self.card_action_finished(n, ok, message)
+        )
+        thread.finished.connect(thread.deleteLater)
+
+        # Той самий слот, що й «Забути»: одна дія з карткою за раз
+        self.unpair_thread = thread
+        thread.start()
+
+        InfoBar.info(
+            name, "Підключення...", parent=self,
+            position=InfoBarPosition.TOP_RIGHT, duration=3000,
+        )
+
+    def card_action_finished(self, name, ok, message):
+
+        self.unpair_thread = None
+
+        if ok:
+            InfoBar.success(
+                name, message, parent=self,
+                position=InfoBarPosition.TOP_RIGHT, duration=4000,
+            )
+        else:
+            InfoBar.error(
+                name, message, parent=self,
+                position=InfoBarPosition.TOP_RIGHT, duration=6000,
+            )
+
+        QTimer.singleShot(1500, self.refresh_windows_devices)
 
     def confirm_forget_device(self, name, address):
 
