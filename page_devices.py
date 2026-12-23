@@ -720,14 +720,6 @@ class DevicesPageMixin:
                     lambda _=False, k=key: self.show_card_menu(k)
                 )
 
-                # Зберігаємо сумісність зі старими посиланнями
-                if name == "PG Superfight":
-
-                    self.device_name = widgets["name"]
-                    self.device_status = widgets["status"]
-                    self.battery_label = widgets["battery_label"]
-                    self.battery_bar = widgets["battery_bar"]
-
             widgets = self.mouse_widgets[key]
             card = self.device_cards[key]
 

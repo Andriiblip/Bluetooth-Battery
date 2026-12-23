@@ -1,8 +1,6 @@
 import os
 import sys
 import ctypes
-import win32gui
-import win32con
 
 from datetime import datetime
 
@@ -107,7 +105,6 @@ class BluetoothMonitor(
         self.resize(1100, 750)
 
         self.scanner = None
-        self.scanned_devices = {}
         self.notified_thresholds = set()
 
         # Кеші: щоб не перемальовувати те, що не змінилося
@@ -233,9 +230,6 @@ class BluetoothMonitor(
 
         saved = self.settings.value("theme", DEFAULT_THEME)
         return THEME_KEYS.get(saved, "dark")
-
-    def is_light_theme(self):
-        return self.theme_key() == "light"
 
     def theme_colors(self):
         return THEMES[self.theme_key()]
@@ -567,35 +561,6 @@ class BluetoothMonitor(
             "Оновлено о " + datetime.now().strftime("%H:%M")
         )
 
-    def hide_from_taskbar(self):
-        return
-        hwnd = int(self.winId())
-
-        ex_style = win32gui.GetWindowLong(
-            hwnd,
-            win32con.GWL_EXSTYLE
-        )
-
-        ex_style |= win32con.WS_EX_TOOLWINDOW
-        ex_style &= ~win32con.WS_EX_APPWINDOW
-
-        win32gui.SetWindowLong(
-            hwnd,
-            win32con.GWL_EXSTYLE,
-            ex_style
-        )
-
-        win32gui.SetWindowPos(
-            hwnd,
-            0,
-            0, 0, 0, 0,
-            win32con.SWP_NOMOVE
-            | win32con.SWP_NOSIZE
-            | win32con.SWP_NOZORDER
-            | win32con.SWP_NOACTIVATE
-            | win32con.SWP_FRAMECHANGED
-        )
-
     def resizeEvent(self, event):
         super().resizeEvent(event)
 
@@ -609,7 +574,6 @@ class BluetoothMonitor(
 
         # Після показу вікно має остаточний дескриптор: накладаємо скло ще раз
         QTimer.singleShot(0, self.apply_glass)
-        QTimer.singleShot(0, self.hide_from_taskbar)
         QTimer.singleShot(0, self.redraw_last_devices)
 
     def redraw_last_devices(self):
@@ -621,7 +585,6 @@ class BluetoothMonitor(
         self.showNormal()
         self.raise_()
         self.activateWindow()
-        QTimer.singleShot(0, self.hide_from_taskbar)
 
     def exit_application(self):
 

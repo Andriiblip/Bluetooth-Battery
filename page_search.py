@@ -302,7 +302,6 @@ class SearchPageMixin:
         self.scan_status.setText("Виконується пошук...")
 
         self.scan_failed = False
-        self.scanned_devices.clear()
         self.last_scan_devices = None
 
         self.table.setRowCount(0)
@@ -384,21 +383,6 @@ class SearchPageMixin:
         # Доданий пристрій одразу з'являється у вкладці «Пристрої»
         self.redraw_last_devices()
 
-    def add_selected_device(self):
-
-        row = self.table.currentRow()
-
-        if row < 0:
-            return
-
-        name_item = self.table.item(row, 0)
-        address_item = self.table.item(row, 1)
-
-        if not name_item or not address_item:
-            return
-
-        self.add_device(name_item.text(), address_item.text())
-
     def display_devices(self, devices):
 
         self.last_scan_devices = devices
@@ -422,13 +406,6 @@ class SearchPageMixin:
             name = str(
                 device.get("name") or UNNAMED_DEVICE
             )
-
-            # Зберігаємо пристрої, знайдені сканером
-            if address != UNKNOWN_ADDRESS:
-                self.scanned_devices[address] = {
-                    "name": name,
-                    "address": address
-                }
 
             rssi = device.get("rssi")
 

@@ -1,0 +1,26 @@
+# Бібліотеки програми: python -m pip install -r requirements.txt
+# Версії ті, з якими програму перевірено (Python 3.14).
+
+# Інтерфейс
+PySide6==6.12.1
+PySide6-Fluent-Widgets[full]==1.11.3
+
+# Bluetooth і заряд
+bleak==3.1.0
+hidapi==0.16.0
+winrt-runtime==4.2.1
+winrt-Windows.Devices.Bluetooth==4!10.0.28000.2957
+winrt-Windows.Devices.Bluetooth.Advertisement==4!10.0.28000.2957
+winrt-Windows.Devices.Bluetooth.GenericAttributeProfile==4!10.0.28000.2957
+winrt-Windows.Devices.Enumeration==4!10.0.28000.2957
+winrt-Windows.Devices.Radios==4!10.0.28000.2957
+winrt-Windows.Foundation==4!10.0.28000.2957
+winrt-Windows.Foundation.Collections==4!10.0.28000.2957
+winrt-Windows.Storage==4!10.0.28000.2957
+winrt-Windows.Storage.Streams==4!10.0.28000.2957
+
+# Сповіщення Windows
+winotify==1.1.0
+
+# Збірка .exe
+pyinstaller==6.22.3
