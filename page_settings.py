@@ -1,17 +1,22 @@
-# Вкладка "Налаштування": тема оформлення й автозапуск разом із Windows.
+# Вкладка "Налаштування": тема оформлення, прозорість вікна
+# й автозапуск разом із Windows.
 #
 # SettingsPageMixin підмішується в BluetoothMonitor (window.py).
 
-from PySide6.QtWidgets import QVBoxLayout
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import QLabel, QVBoxLayout
 
 from qfluentwidgets import (
     ComboBox,
     FluentIcon,
     IndicatorPosition,
     SettingCard,
+    Slider,
     StrongBodyLabel,
     SwitchButton,
 )
+from qfluentwidgets.components.widgets.slider import SliderHandle
 
 import startup
 from page_devices import make_scroll_page, page_header
@@ -31,6 +36,69 @@ class ThemedComboBox(ComboBox):
         menu = super()._createComboMenu()
         self._style_menu(menu)
         return menu
+
+
+class ThemedSliderHandle(SliderHandle):
+    """Кружок повзунка в кольорах теми (у бібліотеки він лише сірий або білий)."""
+
+    def paintEvent(self, event):
+
+        c = self.parent().colors
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        painter.setPen(QColor(*c["slider_border"]))
+        painter.setBrush(QColor(c["slider_handle"]))
+        painter.drawEllipse(self.rect().adjusted(1, 1, -1, -1))
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(c["accent"]))
+        # Центр рахуємо дробовим: цілочисельний зсунутий на піксель угору й ліворуч
+        painter.drawEllipse(
+            QRectF(self.rect()).center(), self.radius, self.radius
+        )
+
+
+class ThemedSlider(Slider):
+    """Горизонтальний повзунок, пофарбований кольорами теми програми."""
+
+    def __init__(self, colors, parent=None):
+        self.colors = colors
+        super().__init__(Qt.Orientation.Horizontal, parent)
+
+        # Замінюємо кружок бібліотеки своїм
+        self.handle.hide()
+        self.handle.deleteLater()
+        self.handle = ThemedSliderHandle(self)
+        self.handle.pressed.connect(self.sliderPressed)
+        self.handle.released.connect(self.sliderReleased)
+
+    def set_colors(self, colors):
+        self.colors = colors
+        self.update()
+        self.handle.update()
+
+    def paintEvent(self, event):
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+
+        # Доріжка починається й закінчується в центрі кружка
+        margin = self.handle.width() / 2
+        top = self.handle.y() + self.handle.height() / 2 - 2
+        center = self.handle.x() + margin
+
+        painter.setBrush(QColor(*self.colors["slider_groove"]))
+        painter.drawRoundedRect(
+            QRectF(margin, top, self.grooveLength, 4), 2, 2
+        )
+
+        painter.setBrush(QColor(self.colors["accent"]))
+        painter.drawRoundedRect(
+            QRectF(margin, top, center - margin, 4), 2, 2
+        )
 
 
 def settings_group(title, cards):
@@ -80,7 +148,10 @@ class SettingsPageMixin:
         theme_card.hBoxLayout.addWidget(self.theme_combo)
         theme_card.hBoxLayout.addSpacing(16)
 
-        layout.addLayout(settings_group("Оформлення", [theme_card]))
+        layout.addLayout(settings_group("Оформлення", [
+            theme_card,
+            self.make_transparency_card(),
+        ]))
 
         # -------------------------
         # Запуск
@@ -111,6 +182,61 @@ class SettingsPageMixin:
         layout.addLayout(settings_group("Запуск", [startup_card]))
 
         layout.addStretch()
+
+    def make_transparency_card(self):
+
+        self.transparency_card = SettingCard(
+            FluentIcon.TRANSPARENT,
+            "Прозорість вікна",
+            "0 — непрозоре, 100 — повністю прозоре"
+        )
+
+        value = self.transparency()
+
+        self.transparency_slider = ThemedSlider(self.theme_colors())
+        self.transparency_slider.setRange(0, 100)
+        self.transparency_slider.setValue(value)
+        # У вузькому вікні повзунок стискається, щоб число не обрізалося
+        self.transparency_slider.setMinimumWidth(100)
+        self.transparency_slider.setMaximumWidth(220)
+        self.transparency_slider.setAccessibleName("Прозорість вікна")
+
+        # Ширина під «100», щоб повзунок не зсувався від зміни числа
+        self.transparency_value = QLabel(str(value))
+        self.transparency_value.setFixedWidth(32)
+        self.transparency_value.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+
+        self.transparency_slider.valueChanged.connect(
+            self.on_transparency_changed
+        )
+
+        row = self.transparency_card.hBoxLayout
+        row.addWidget(self.transparency_slider, 100)
+        row.addSpacing(8)
+        row.addWidget(self.transparency_value)
+        row.addSpacing(16)
+
+        return self.transparency_card
+
+    def on_transparency_changed(self, value):
+        self.transparency_value.setText(str(value))
+        self.apply_transparency(value)
+
+    def apply_transparency_card_theme(self):
+        """Кольори повзунка й тексту картки прозорості для поточної теми."""
+
+        c = self.theme_colors()
+        card = self.transparency_card
+
+        self.transparency_slider.set_colors(c)
+
+        card.titleLabel.setStyleSheet(f"color: {c['text']};")
+        card.contentLabel.setStyleSheet(f"color: {c['secondary']};")
+        self.transparency_value.setStyleSheet(
+            f"color: {c['accent']}; font-weight: 600;"
+        )
 
     def is_startup_enabled(self):
         return startup.is_startup_enabled()

@@ -38,7 +38,7 @@ from qfluentwidgets import (
     setThemeColor,
 )
 
-from app_theme import ACCENT_COLOR, GLASS_OPACITY, THEME_ACCENTS, THEMES
+from app_theme import ACCENT_COLOR, DEFAULT_TRANSPARENCY, THEME_ACCENTS, THEMES
 from device_icons import detect_device_type
 from tray_popup import TrayPopup, popup_position
 
@@ -55,6 +55,9 @@ setThemeColor(ACCENT_COLOR)
 
 # Атрибут Windows 11, що задає системний фон вікна (1 — без фону)
 DWMWA_SYSTEMBACKDROP_TYPE = 38
+
+# Стан фону вікна Windows: прозорий без розмиття
+ACCENT_ENABLE_TRANSPARENTGRADIENT = 2
 
 
 def glass_supported():
@@ -312,22 +315,40 @@ class BluetoothMonitor(
 
         self.apply_glass()
 
+    def transparency(self):
+        """Прозорість фону вікна: 0 — суцільний, 100 — повністю прозорий."""
+
+        try:
+            value = int(self.settings.value("transparency", DEFAULT_TRANSPARENCY))
+        except (TypeError, ValueError):
+            return DEFAULT_TRANSPARENCY
+
+        return max(0, min(100, value))
+
+    def apply_transparency(self, value):
+
+        self.settings.setValue("transparency", value)
+        self.apply_glass()
+
     def apply_glass(self):
         """Напівпрозоре скло вікна: розмиті шпалери під тоном теми.
 
-        Щільність тону — GLASS_OPACITY в app_theme.py. Де скло недоступне
+        Щільність тону залежить від прозорості з налаштувань. Прозорим стає
+        лише фон: текст і кнопки лишаються видимими. Де скло недоступне
         (не Windows або Windows старіша за 10), фон суцільний.
         """
 
         tint = QColor(self.theme_colors()["background"])
+        transparency = self.transparency()
 
-        if not glass_supported() or GLASS_OPACITY >= 1:
-            self.setCustomBackgroundColor(tint, tint)
-            return
-
-        # Вимикаємо Mica бібліотеки: вона майже не пропускає шпалери
+        # Вимикаємо Mica бібліотеки: вона майже не пропускає шпалери,
+        # а поки вона ввімкнена, суцільний фон теми не малюється
         if self.isMicaEffectEnabled():
             self.setMicaEffectEnabled(False)
+
+        if not glass_supported():
+            self.setCustomBackgroundColor(tint, tint)
+            return
 
         hwnd = int(self.winId())
         effect = self.windowEffect
@@ -341,13 +362,20 @@ class BluetoothMonitor(
         except Exception:
             pass
 
-        alpha = max(0, min(255, round(255 * GLASS_OPACITY)))
+        alpha = max(0, min(255, round(255 * (100 - transparency) / 100)))
         color = "{:02X}{:02X}{:02X}{:02X}".format(
             tint.red(), tint.green(), tint.blue(), alpha
         )
 
         effect.enableBlurBehindWindow(hwnd)
         effect.setAcrylicEffect(hwnd, color)
+
+        # На 100% прибираємо й розмиття: крізь вікно чітко видно все під ним
+        if transparency == 100:
+            effect.accentPolicy.AccentState = ACCENT_ENABLE_TRANSPARENTGRADIENT
+            effect.SetWindowCompositionAttribute(
+                hwnd, ctypes.byref(effect.winCompAttrData)
+            )
 
         # Тінь вікна. Рамку розширюємо лише вбік, не вгору: якщо розширити
         # і вгору, Windows домальовує свої кнопки «згорнути/розгорнути/закрити»
@@ -361,9 +389,10 @@ class BluetoothMonitor(
         except Exception:
             pass
 
-        # Власний фон вікна прозорий: колір дає саме скло
-        transparent = QColor(0, 0, 0, 0)
-        self.setCustomBackgroundColor(transparent, transparent)
+        # Власний фон вікна прозорий: колір дає саме скло.
+        # На 0% навпаки: суцільний тон теми закриває скло повністю
+        background = tint if transparency == 0 else QColor(0, 0, 0, 0)
+        self.setCustomBackgroundColor(background, background)
 
     def apply_app_theme(self):
 
@@ -412,6 +441,8 @@ class BluetoothMonitor(
 
         for page in (self.dashboard, self.scanner_page, self.settings_page):
             page.setStyleSheet(page_style)
+
+        self.apply_transparency_card_theme()
 
     def show_settings_page(self):
         self.show_window()
