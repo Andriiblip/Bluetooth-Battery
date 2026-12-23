@@ -34,6 +34,6 @@ if __name__ == "__main__":
     guard.show_requested.connect(window.show_window)
 
     if not background:
-        window.show()
+        window.show_window()
 
     sys.exit(finish_process(app.exec()))

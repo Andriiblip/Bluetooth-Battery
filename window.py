@@ -11,9 +11,12 @@ from PySide6.QtWidgets import (
 )
 
 from PySide6.QtCore import (
+    QEvent,
+    QRect,
     QTimer,
     QSettings,
     QSize,
+    Qt,
 )
 
 from PySide6.QtGui import (
@@ -39,6 +42,7 @@ from qfluentwidgets import (
 from app_theme import ACCENT_COLOR, DEFAULT_TRANSPARENCY, THEME_ACCENTS, THEMES
 from device_icons import detect_device_type
 from tray_popup import TrayPopup, popup_position
+from window_place import choose_place, default_place, screen_for
 
 from page_devices import DevicesPageMixin, POLL_INTERVAL_MS, update_muted_colors
 from page_search import SearchPageMixin
@@ -53,6 +57,9 @@ setThemeColor(ACCENT_COLOR)
 
 # Атрибут Windows 11, що задає системний фон вікна (1 — без фону)
 DWMWA_SYSTEMBACKDROP_TYPE = 38
+
+# Через скільки після переміщення чи зміни розміру запам'ятати місце вікна (мс)
+SAVE_PLACE_DELAY_MS = 500
 
 # Стан фону вікна Windows: прозорий без розмиття
 ACCENT_ENABLE_TRANSPARENTGRADIENT = 2
@@ -83,6 +90,9 @@ class BluetoothMonitor(
     SettingsPageMixin,
 ):
 
+    # Бібліотека змінює розмір вікна ще у своєму __init__, до створення таймера
+    save_place_timer = None
+
     def __init__(self):
         super().__init__()
         self.force_quit = False
@@ -102,7 +112,13 @@ class BluetoothMonitor(
         self.titleBar.hBoxLayout.insertSpacing(1, 12)
         self.titleBar.hBoxLayout.setContentsMargins(16, 0, 0, 0)
 
-        self.resize(1100, 750)
+        # Місце вікна зберігаємо, коли його перестали рухати
+        self.placed_rect = None
+        self.normal_rect = None
+        self.save_place_timer = QTimer(self)
+        self.save_place_timer.setSingleShot(True)
+        self.save_place_timer.setInterval(SAVE_PLACE_DELAY_MS)
+        self.save_place_timer.timeout.connect(self.save_window_place)
 
         self.scanner = None
         self.notified_thresholds = set()
@@ -569,6 +585,71 @@ class BluetoothMonitor(
         self.titleBar.move(0, 0)
         self.titleBar.resize(self.width(), self.titleBar.height())
 
+        self.schedule_save_place()
+
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        self.schedule_save_place()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+
+        # Вікно розгорнули на весь екран або повернули назад
+        if event.type() == QEvent.Type.WindowStateChange:
+            self.schedule_save_place()
+
+    def schedule_save_place(self):
+        if self.save_place_timer is not None:
+            self.save_place_timer.start()
+
+    def restore_window_place(self):
+        """Ставить вікно на збережене місце, а вперше — посередині екрана."""
+
+        primary = QGuiApplication.primaryScreen()
+        screens = [primary] + [
+            screen for screen in QGuiApplication.screens() if screen != primary
+        ]
+
+        self.placed_rect = choose_place(
+            self.settings.value("window/rect"),
+            [screen.availableGeometry() for screen in screens],
+            self.minimumSizeHint().expandedTo(self.minimumSize())
+        )
+        self.normal_rect = self.placed_rect
+        self.setGeometry(self.placed_rect)
+
+    def save_window_place(self):
+        """Запам'ятовує місце, розмір і чи розгорнуте вікно."""
+
+        if not self.isVisible() or self.isMinimized():
+            return
+
+        maximized = self.isMaximized() or self.isFullScreen()
+        self.settings.setValue("window/maximized", maximized)
+
+        if not maximized:
+            self.normal_rect = QRect(self.geometry())
+
+        # Для розгорнутого вікна це місце, на яке воно повернеться потім.
+        # normalGeometry() не підходить: воно без невидимої рамки, і вікно
+        # з кожним запуском ставало б на кілька пікселів меншим
+        rect = self.normal_rect
+
+        if maximized:
+            area = self.screen().availableGeometry()
+
+            # Розгорнули на іншому екрані: там його й відкриємо
+            if screen_for(rect, [area]) is None:
+                rect = default_place(area, self.minimumSizeHint())
+
+        # Користувач вікно не рухав. Якщо програма сама підігнала його під
+        # менший екран, попереднє місце лишаємо: монітор можуть підключити знову
+        if rect == self.placed_rect:
+            return
+
+        self.placed_rect = None
+        self.settings.setValue("window/rect", rect)
+
     def showEvent(self, event):
         super().showEvent(event)
 
@@ -582,7 +663,22 @@ class BluetoothMonitor(
             self.display_windows_devices(self.last_devices)
 
     def show_window(self):
-        self.showNormal()
+
+        if not self.isVisible():
+            # Поки вікно було сховане, екран чи масштаб могли змінитися
+            self.restore_window_place()
+
+            if self.settings.value("window/maximized", False, type=bool):
+                self.showMaximized()
+            else:
+                self.showNormal()
+
+        elif self.isMinimized():
+            # Розгорнуте вікно після згортання знову стане розгорнутим
+            self.setWindowState(
+                self.windowState() & ~Qt.WindowState.WindowMinimized
+            )
+
         self.raise_()
         self.activateWindow()
 
@@ -609,6 +705,8 @@ class BluetoothMonitor(
         QApplication.instance().quit()
 
     def closeEvent(self, event):
+
+        self.save_window_place()
 
         if self.force_quit:
             # На фонові потоки чекає main.py (threads.finish_process)
