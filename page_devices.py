@@ -6,7 +6,7 @@
 # тому його методи не викликають напряму — лише через self у BluetoothMonitor.
 
 from PySide6.QtCore import QPoint, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -36,14 +36,15 @@ from qfluentwidgets import (
     TitleLabel,
     TransparentToolButton,
 )
+from qfluentwidgets.common.font import getFont
 from winotify import Notification, audio
 
-from app_theme import THEMES, battery_color
+from app_theme import CRITICAL_LEVEL, THEMES, WARNING_SIGN, battery_color
 from bt_pairing import PairingThread, is_bluetooth_address
 from device_icons import DEFAULT_KIND, detect_device_type, device_pixmap
 from threads import start_thread
 from tray_icon import make_tray_icon, taskbar_is_light
-from widgets import WindowsMonitorThread
+from widgets import ElidedLabel, WindowsMonitorThread
 
 # Як часто опитувати Windows про пристрої (мілісекунди).
 # Більше число дає менше навантаження у фоні, але повільніше оновлення заряду.
@@ -139,6 +140,16 @@ def muted(label, size=None):
     return label
 
 
+def wrapping(label):
+    """Довгий текст переносить на новий рядок і не розтягує ним вікно."""
+
+    label.setWordWrap(True)
+    label.setSizePolicy(
+        QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+    )
+    return label
+
+
 def page_header(title_text, subtitle_label, button):
     """Рядок заголовка: назва й підпис ліворуч, кнопка (або кілька) праворуч."""
 
@@ -216,12 +227,16 @@ class DevicesPageMixin:
         text = QVBoxLayout()
         text.setSpacing(2)
 
-        name_label = StrongBodyLabel(name)
+        name_label = ElidedLabel(name, self.theme_colors()["text"])
+        name_label.setFont(getFont(14, QFont.Weight.DemiBold))
 
         status_label = QLabel("Перевірка...")
         status_label.setObjectName("mutedLabel")
         status_label.setTextFormat(Qt.TextFormat.RichText)
         status_label.setStyleSheet("font-size: 12px;")
+        status_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
 
         text.addStretch()
         text.addWidget(name_label)
@@ -275,7 +290,7 @@ class DevicesPageMixin:
         self.dashboard_scroll, layout = make_scroll_page(self.dashboard)
 
         # Час останнього оновлення під заголовком
-        self.windows_status = muted(CaptionLabel(""), 14)
+        self.windows_status = wrapping(muted(CaptionLabel(""), 14))
 
         # Пошук і підключення нових пристроїв (вікно «Додати пристрій»)
         self.add_device_button = PushButton(FluentIcon.ADD, "Додати пристрій")
@@ -627,7 +642,8 @@ class DevicesPageMixin:
         """Свіжі дані від Windows (на відміну від перемальовування старих)."""
 
         self.mark_updated()
-        self.windows_status.setText(self.last_update_text)
+        self.last_error = ""
+        self.show_update_status()
 
         # Якщо одразу після старту підключених пристроїв ще не видно,
         # пробуємо ще раз швидше, а не чекаємо повний інтервал опитування
@@ -752,12 +768,13 @@ class DevicesPageMixin:
 
             # Назва, тип і значок пристрою
             widgets["name"].setText(name)
+            widgets["name"].set_color(tc["text"])
 
             device_kind, device_type = detect_device_type(name)
             self.set_device_icon(widgets["type_icon"], device_kind)
 
-            # Адреса — у підказці при наведенні на картку
-            card.setToolTip(f"{connection_type} • {address}")
+            # Повна назва й адреса — у підказці при наведенні на картку
+            card.setToolTip(f"{name}\n{connection_type} • {address}")
 
             # Рядок "Тип · З'єднання · ● Стан"
             if connected:
@@ -787,7 +804,11 @@ class DevicesPageMixin:
 
                 continue
 
-            widgets["battery_label"].setText(f"{battery}%")
+            # Низький заряд видно не лише за кольором: у мідній темі кольори близькі
+            low = battery < CRITICAL_LEVEL
+            widgets["battery_label"].setText(
+                f"{WARNING_SIGN} {battery}%" if low else f"{battery}%"
+            )
             widgets["battery_bar"].setValue(battery)
 
             # Колір залежно від заряду
@@ -973,7 +994,7 @@ class DevicesPageMixin:
             f"Забути {name}?",
             "Пристрій буде видалено з Windows і з цього списку. "
             "Щоб користуватися ним знову, його треба буде підключити заново: "
-            "у вкладці «Пошук» або в Параметрах Windows.",
+            "кнопкою «Додати пристрій» або в Параметрах Windows.",
             self,
         )
         box.yesButton.setText("Забути")
@@ -1033,9 +1054,33 @@ class DevicesPageMixin:
 
     def show_windows_error(self, error):
 
-        self.windows_status.setText(
-            f"Помилка Windows: {error}"
-        )
+        # Подробиці — у підказці й журналі, на екрані лише суть
+        self.last_error = str(error) or "Невідома помилка"
+        self.show_update_status()
+
+    def update_status_text(self):
+        """Напис про останнє оновлення для вкладки й віконця трею."""
+
+        if not self.last_error:
+            return self.last_update_text
+
+        if not self.last_update_time:
+            return f"{WARNING_SIGN} Не вдалося отримати дані"
+
+        return f"{WARNING_SIGN} Не вдалося оновити. Дані за {self.last_update_time}"
+
+    def show_update_status(self):
+
+        self.windows_status.setText(self.update_status_text())
+        self.windows_status.setToolTip(self.last_error)
+
+        if self.last_error:
+            self.windows_status.setTextColor(
+                QColor(battery_color(0, "light")),
+                QColor(battery_color(0, self.theme_key()))
+            )
+        else:
+            update_muted_colors(self.theme_key())
 
     def show_test_toast(self, title, message):
 

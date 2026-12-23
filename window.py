@@ -44,7 +44,12 @@ from device_icons import detect_device_type
 from tray_popup import TrayPopup, popup_position
 from window_place import choose_place, default_place, screen_for
 
-from page_devices import DevicesPageMixin, POLL_INTERVAL_MS, update_muted_colors
+from page_devices import (
+    DevicesPageMixin,
+    POLL_INTERVAL_MS,
+    device_count_text,
+    update_muted_colors,
+)
 from page_search import SearchPageMixin
 from page_settings import SettingsPageMixin
 
@@ -127,6 +132,8 @@ class BluetoothMonitor(
         self.last_devices = None
         self.last_scan_devices = None
         self.last_update_text = ""
+        self.last_update_time = ""
+        self.last_error = ""
         self.card_state = {}
         self.tray_state = {}
         self.monitor_thread = None
@@ -452,7 +459,11 @@ class BluetoothMonitor(
         for page in (self.dashboard, self.scanner_page, self.settings_page):
             page.setStyleSheet(page_style)
 
-        self.apply_transparency_card_theme()
+        self.apply_settings_cards_theme()
+
+        # Колір помилки оновлення теж залежить від теми
+        if self.last_error:
+            self.show_update_status()
 
     def show_settings_page(self):
         self.show_window()
@@ -505,15 +516,18 @@ class BluetoothMonitor(
             self.tray_popup.hide()
             return
 
-        app_pixmap = self.app_icon.pixmap(QSize(32, 32))
-        app_pixmap.setDevicePixelRatio(2.0)
+        # Значок одразу в масштабі екрана: інакше на 150–200% він обрізаний
+        app_pixmap = self.app_icon.pixmap(
+            QSize(16, 16), self.tray_popup.devicePixelRatioF()
+        )
 
         self.tray_popup.show_devices(
             self.popup_devices(),
             self.theme_colors(),
             self.theme_key(),
             app_pixmap,
-            updated_text=self.last_update_text,
+            updated_text=self.update_status_text(),
+            update_failed=bool(self.last_error),
         )
 
     def on_app_tray_activated(self, reason):
@@ -532,6 +546,14 @@ class BluetoothMonitor(
 
         if getattr(self, "force_quit", False):
             return
+
+        # Пристрій може бути підключений, але не повідомляти свій заряд
+        count = len(self.popup_devices())
+
+        self.tray_icon.setToolTip(
+            f"Bluetooth Battery: підключено {device_count_text(count)}, заряд невідомий"
+            if count else "Bluetooth Battery: немає підключених пристроїв"
+        )
 
         self.tray_icon.setVisible(not self.device_tray_icons)
 
@@ -573,9 +595,8 @@ class BluetoothMonitor(
 
     def mark_updated(self):
         # Час останнього оновлення: у заголовку вкладки й у віконці трею
-        self.last_update_text = (
-            "Оновлено о " + datetime.now().strftime("%H:%M")
-        )
+        self.last_update_time = datetime.now().strftime("%H:%M")
+        self.last_update_text = f"Оновлено о {self.last_update_time}"
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

@@ -7,7 +7,6 @@ from PySide6.QtCore import Qt, QPoint, QRectF, QSize, Signal
 from PySide6.QtGui import (
     QColor,
     QCursor,
-    QFontMetrics,
     QGuiApplication,
     QPainter,
     QPainterPath,
@@ -18,7 +17,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QSizePolicy,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -26,8 +24,9 @@ from PySide6.QtWidgets import (
 
 from qfluentwidgets import FluentIcon
 
-from app_theme import battery_color
+from app_theme import CRITICAL_LEVEL, WARNING_SIGN, battery_color
 from device_icons import device_pixmap
+from widgets import ElidedLabel
 
 POPUP_WIDTH = 340
 POPUP_RADIUS = 8
@@ -62,47 +61,6 @@ def popup_position(cursor, size, available, gap=EDGE_GAP):
     )
 
     return QPoint(x, y)
-
-
-class ElidedLabel(QLabel):
-    """Підпис в один рядок: задовгу назву обрізає з трикрапкою."""
-
-    def __init__(self, text="", color="#FFFFFF", parent=None):
-        super().__init__(parent)
-
-        self._text = text
-        self._color = QColor(color)
-
-        self.setSizePolicy(
-            QSizePolicy.Policy.Ignored,
-            QSizePolicy.Policy.Preferred
-        )
-        self.setMinimumWidth(0)
-
-    def sizeHint(self):
-        metrics = QFontMetrics(self.font())
-        return QSize(
-            metrics.horizontalAdvance(self._text),
-            metrics.height() + 2
-        )
-
-    def paintEvent(self, event):
-
-        painter = QPainter(self)
-        painter.setPen(self._color)
-        painter.setFont(self.font())
-
-        metrics = QFontMetrics(self.font())
-
-        painter.drawText(
-            self.rect(),
-            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-            metrics.elidedText(
-                self._text,
-                Qt.TextElideMode.ElideRight,
-                self.width()
-            )
-        )
 
 
 class LevelBar(QWidget):
@@ -257,6 +215,7 @@ class TrayPopup(QWidget):
         app_pixmap=None,
         cursor=None,
         updated_text="",
+        update_failed=False,
     ):
         """Будує вміст і показує віконце біля курсора.
 
@@ -264,6 +223,7 @@ class TrayPopup(QWidget):
         colors: словник кольорів теми (THEMES[...]).
         theme: ключ теми ("dark", "light", "copper") — для кольорів заряду.
         updated_text: напис унизу, наприклад «Оновлено о 12:31».
+        update_failed: останнє оновлення не вдалося, напис виділяємо.
         """
 
         dpr = self.devicePixelRatioF()
@@ -345,9 +305,11 @@ class TrayPopup(QWidget):
         footer_layout.setSpacing(12)
 
         updated = QLabel(updated_text or "")
-        updated.setStyleSheet(
-            f"color: {colors['secondary']}; font-size: 12px;"
+        updated.setWordWrap(True)
+        updated_color = (
+            battery_color(0, theme) if update_failed else colors["secondary"]
         )
+        updated.setStyleSheet(f"color: {updated_color}; font-size: 12px;")
         footer_layout.addWidget(updated, 1)
 
         open_button = QPushButton("Відкрити програму")
@@ -423,7 +385,13 @@ class TrayPopup(QWidget):
         name.setFont(font)
         top.addWidget(name, 1)
 
-        percent = QLabel(f"{battery}%" if battery is not None else "--%")
+        percent_text = f"{battery}%" if battery is not None else "--%"
+
+        # Низький заряд видно не лише за кольором: у мідній темі кольори близькі
+        if battery is not None and battery < CRITICAL_LEVEL:
+            percent_text = f"{WARNING_SIGN} {percent_text}"
+
+        percent = QLabel(percent_text)
         percent.setStyleSheet(
             f"color: {color}; font-size: 14px; font-weight: 600;"
         )

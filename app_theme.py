@@ -54,11 +54,11 @@ THEMES = {
     },
     "copper": {
         # Колір міді: на ньому білий текст лишається читабельним
-        "background": "#9C552A",
+        "background": "#8A4A25",
         "popup": "#8A4A25",
         "popup_footer": "#743D1E",
         "text": "#FFFFFF",
-        "secondary": "#F6DCC8",
+        "secondary": "#F9E6D6",
         "border": "#B5774D",
         "card": "rgba(255, 255, 255, 0.08)",
         "card_border": "rgba(255, 235, 215, 0.16)",
@@ -106,13 +106,16 @@ BATTERY_LEVELS = [
 # Номер стовпця в BATTERY_LEVELS для кожної теми
 _LEVEL_COLUMN = {"dark": 1, "light": 2, "copper": 3}
 
+# Позначка біля низького заряду й помилок оновлення
+WARNING_SIGN = "\u26A0\uFE0F"
+
 # Нижче цього порогу цифри в треї теж стають червоними
 CRITICAL_LEVEL = 20
 
 BATTERY_COLOR_UNKNOWN = {
     "dark": "#9D9D9D",
     "light": "#5C5C5C",
-    "copper": "#F6DCC8",
+    "copper": "#F9E6D6",
 }
 
 

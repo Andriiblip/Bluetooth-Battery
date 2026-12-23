@@ -181,6 +181,11 @@ class SettingsPageMixin:
 
         layout.addLayout(settings_group("Запуск", [startup_card]))
 
+        # Картки, яким задаємо кольори теми
+        self.setting_cards = [
+            theme_card, self.transparency_card, startup_card
+        ]
+
         layout.addStretch()
 
     def make_transparency_card(self):
@@ -224,16 +229,17 @@ class SettingsPageMixin:
         self.transparency_value.setText(str(value))
         self.apply_transparency(value)
 
-    def apply_transparency_card_theme(self):
-        """Кольори повзунка й тексту картки прозорості для поточної теми."""
+    def apply_settings_cards_theme(self):
+        """Кольори повзунка й тексту карток налаштувань для поточної теми."""
 
         c = self.theme_colors()
-        card = self.transparency_card
 
         self.transparency_slider.set_colors(c)
 
-        card.titleLabel.setStyleSheet(f"color: {c['text']};")
-        card.contentLabel.setStyleSheet(f"color: {c['secondary']};")
+        for card in self.setting_cards:
+            card.titleLabel.setStyleSheet(f"color: {c['text']};")
+            card.contentLabel.setStyleSheet(f"color: {c['secondary']};")
+
         self.transparency_value.setStyleSheet(
             f"color: {c['accent']}; font-weight: 600;"
         )

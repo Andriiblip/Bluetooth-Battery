@@ -34,7 +34,7 @@ from qfluentwidgets import (
 from app_theme import battery_color
 from bt_pairing import PairingThread, is_bluetooth_address
 from device_manager import BluetoothScanner
-from page_devices import make_scroll_page, muted, page_header
+from page_devices import make_scroll_page, muted, page_header, wrapping
 from threads import start_thread
 
 SCAN_TEXT = "Почати пошук"
@@ -238,7 +238,7 @@ class SearchPageMixin:
             "Додати пристрій", subtitle, (self.windows_bt_button, self.scan_button)
         ))
 
-        self.scan_status = muted(CaptionLabel("Готовий до пошуку"))
+        self.scan_status = wrapping(muted(CaptionLabel("Готовий до пошуку")))
         layout.addWidget(self.scan_status)
 
         # Таблиця знайдених пристроїв у стилі Windows 11
