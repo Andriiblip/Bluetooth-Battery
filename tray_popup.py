@@ -4,14 +4,7 @@
 import time
 
 from PySide6.QtCore import Qt, QPoint, QRectF, QSize, Signal
-from PySide6.QtGui import (
-    QColor,
-    QCursor,
-    QGuiApplication,
-    QPainter,
-    QPainterPath,
-    QPen,
-)
+from PySide6.QtGui import QColor, QCursor, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -22,14 +15,19 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from qfluentwidgets import FluentIcon
+from qfluentwidgets import FluentIcon, SmoothScrollArea
 
-from app_theme import CRITICAL_LEVEL, WARNING_SIGN, battery_color
+from app_theme import battery_color
 from device_icons import device_pixmap
-from widgets import ElidedLabel
+from widgets import BatteryRow, ElidedLabel
 
 POPUP_WIDTH = 340
-POPUP_RADIUS = 8
+POPUP_RADIUS = 12
+
+# Рядок пристрою; якщо пристроїв більше за MAX_ROWS, список прокручується
+ROW_HEIGHT = 48
+ROW_GAP = 6
+MAX_ROWS = 6
 
 # Відстань від курсора (значка в треї) і від краю екрана
 EDGE_GAP = 10
@@ -63,80 +61,31 @@ def popup_position(cursor, size, available, gap=EDGE_GAP):
     return QPoint(x, y)
 
 
-class LevelBar(QWidget):
-    """Тонка смужка заряду: трек і заповнена частина кольором рівня."""
-
-    def __init__(self, level, color, track, parent=None):
-        super().__init__(parent)
-
-        self.level = level
-        self.color = QColor(color)
-        self.track = QColor(*track)
-
-        self.setFixedHeight(4)
-
-    def paintEvent(self, event):
-
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-
-        rect = QRectF(self.rect())
-
-        painter.setBrush(self.track)
-        painter.drawRoundedRect(rect, 2, 2)
-
-        if self.level:
-            filled = QRectF(rect)
-            filled.setWidth(max(4.0, rect.width() * min(self.level, 100) / 100))
-
-            painter.setBrush(self.color)
-            painter.drawRoundedRect(filled, 2, 2)
-
-
 class PopupSurface(QFrame):
-    """Фон віконця: заокруглена картка з рамкою і нижньою смугою."""
+    """Фон віконця: заокруглена картка з рамкою."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
 
-        self.background = QColor("#2C2C2C")
-        self.footer = QColor("#202020")
-        self.border = QColor("#3D3D3D")
-        self.footer_top = 0
+        self.background = QColor()
+        self.border = QColor()
 
     def paintEvent(self, event):
 
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-
-        shape = QPainterPath()
-        shape.addRoundedRect(rect, POPUP_RADIUS, POPUP_RADIUS)
-
-        painter.fillPath(shape, self.background)
-
-        # Нижня смуга з кнопкою — трохи темніша, як у Windows 11
-        if self.footer_top > 0:
-            painter.save()
-            painter.setClipPath(shape)
-            painter.fillRect(
-                QRectF(0, self.footer_top, self.width(), self.height()),
-                self.footer
-            )
-            painter.setPen(QPen(self.border, 1))
-            painter.drawLine(0, self.footer_top, self.width(), self.footer_top)
-            painter.restore()
-
         painter.setPen(QPen(self.border, 1))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawPath(shape)
+        painter.setBrush(self.background)
+        painter.drawRoundedRect(
+            QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5),
+            POPUP_RADIUS, POPUP_RADIUS
+        )
 
 
 class TrayPopup(QWidget):
 
-    # Натиснули «Відкрити програму»
+    # Натиснули «Відкрити»
     open_requested = Signal()
 
     # Натиснули значок налаштувань у заголовку
@@ -165,8 +114,8 @@ class TrayPopup(QWidget):
         root.addWidget(self.card)
 
         self.card_layout = QVBoxLayout(self.card)
-        self.card_layout.setContentsMargins(0, 0, 0, 0)
-        self.card_layout.setSpacing(0)
+        self.card_layout.setContentsMargins(8, 8, 8, 8)
+        self.card_layout.setSpacing(8)
 
     # -------------------------
     # Повторне відкриття
@@ -197,13 +146,13 @@ class TrayPopup(QWidget):
             elif item.layout() is not None:
                 self._clear_layout(item.layout())
 
-    def _icon_label(self, pixmap, size, style=""):
+    def _icon_label(self, pixmap, size):
 
         label = QLabel()
         label.setFixedSize(size, size)
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         label.setPixmap(pixmap)
-        label.setStyleSheet(style or "background: transparent;")
+        label.setStyleSheet("background: transparent;")
 
         return label
 
@@ -212,7 +161,6 @@ class TrayPopup(QWidget):
         devices,
         colors,
         theme,
-        app_pixmap=None,
         cursor=None,
         updated_text="",
         update_failed=False,
@@ -222,14 +170,13 @@ class TrayPopup(QWidget):
         devices: список {"name", "kind", "battery"} підключених пристроїв.
         colors: словник кольорів теми (THEMES[...]).
         theme: ключ теми ("dark", "light", "copper") — для кольорів заряду.
-        updated_text: напис унизу, наприклад «Оновлено о 12:31».
-        update_failed: останнє оновлення не вдалося, напис виділяємо.
+        updated_text: напис угорі, наприклад «Оновлено о 12:31».
+        update_failed: останнє оновлення не вдалося: напис виділяємо, заряд сірий.
         """
 
         dpr = self.devicePixelRatioF()
 
         self.card.background = QColor(colors["popup"])
-        self.card.footer = QColor(colors["popup_footer"])
         self.card.border = QColor(colors["border"])
 
         self.card.setStyleSheet(f"""
@@ -238,25 +185,23 @@ class TrayPopup(QWidget):
 
         self._clear_layout(self.card_layout)
 
-        # Заголовок: значок, назва, кнопка налаштувань
-        header = QWidget()
-        header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(16, 12, 10, 6)
-        header_layout.setSpacing(10)
+        # Заголовок: час оновлення й кнопка налаштувань
+        header = QHBoxLayout()
+        header.setContentsMargins(4, 0, 0, 0)
+        header.setSpacing(8)
 
-        if app_pixmap is None or app_pixmap.isNull():
-            app_pixmap = device_pixmap("other", colors["accent"], 16, dpr)
-
-        header_layout.addWidget(self._icon_label(app_pixmap, 16))
-
-        title = QLabel("Bluetooth Battery")
-        title.setStyleSheet("font-size: 14px; font-weight: 600;")
-        header_layout.addWidget(title, 1)
+        updated = QLabel(updated_text or "")
+        updated.setWordWrap(True)
+        updated_color = (
+            battery_color(0, theme) if update_failed else colors["secondary"]
+        )
+        updated.setStyleSheet(f"color: {updated_color}; font-size: 12px;")
+        header.addWidget(updated, 1)
 
         settings_button = QToolButton()
         settings_button.setToolTip("Налаштування")
         settings_button.setFixedSize(32, 32)
-        # Той самий значок, що й у вкладки «Налаштування» у вікні програми
+        # Той самий значок, що й у кнопки «Налаштування» у вікні програми
         settings_button.setIcon(
             FluentIcon.SETTING.icon(color=QColor(colors["text"]))
         )
@@ -266,78 +211,54 @@ class TrayPopup(QWidget):
             QToolButton {{
                 background: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: 6px;
             }}
             QToolButton:hover {{ background-color: {colors['hover']}; }}
         """)
         settings_button.clicked.connect(self._on_settings)
-        header_layout.addWidget(settings_button)
+        header.addWidget(settings_button)
 
-        self.card_layout.addWidget(header)
+        self.card_layout.addLayout(header)
 
         # Пристрої
-        body = QWidget()
-        body_layout = QVBoxLayout(body)
-        body_layout.setContentsMargins(8, 0, 8, 8)
-        body_layout.setSpacing(2)
-
         if devices:
-
-            for device in devices:
-                body_layout.addWidget(
-                    self._device_row(device, colors, theme, dpr)
-                )
+            self.card_layout.addWidget(
+                self._device_list(devices, colors, theme, dpr, update_failed)
+            )
 
         else:
 
             empty = QLabel("Немає підключених пристроїв")
+            empty.setFixedHeight(ROW_HEIGHT)
+            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
             empty.setStyleSheet(
-                f"color: {colors['secondary']}; font-size: 13px; padding: 8px;"
+                f"color: {colors['secondary']}; font-size: 13px;"
             )
-            body_layout.addWidget(empty)
+            self.card_layout.addWidget(empty)
 
-        self.card_layout.addWidget(body)
-
-        # Нижня смуга: час оновлення й кнопка
-        footer = QWidget()
-        footer_layout = QHBoxLayout(footer)
-        footer_layout.setContentsMargins(16, 12, 16, 12)
-        footer_layout.setSpacing(12)
-
-        updated = QLabel(updated_text or "")
-        updated.setWordWrap(True)
-        updated_color = (
-            battery_color(0, theme) if update_failed else colors["secondary"]
-        )
-        updated.setStyleSheet(f"color: {updated_color}; font-size: 12px;")
-        footer_layout.addWidget(updated, 1)
-
-        open_button = QPushButton("Відкрити програму")
+        open_button = QPushButton("Відкрити")
         open_button.setCursor(Qt.CursorShape.PointingHandCursor)
         open_button.setMinimumHeight(32)
         open_button.setStyleSheet(f"""
             QPushButton {{
                 color: {colors['text']};
-                background-color: {colors['card']};
+                background-color: {colors['background']};
                 border: 1px solid {colors['border']};
-                border-radius: 4px;
+                border-radius: 6px;
                 padding: 0 14px;
-                font-size: 14px;
+                font-size: 13px;
+                font-weight: 600;
             }}
             QPushButton:hover {{
                 background-color: {colors['hover']};
             }}
         """)
         open_button.clicked.connect(self._on_open)
-        footer_layout.addWidget(open_button)
+        self.card_layout.addWidget(open_button)
 
-        self.card_layout.addWidget(footer)
-
+        # Попередній вміст міг бути вищим: спершу перераховуємо розміри
+        self.card_layout.activate()
         self.adjustSize()
-
-        # Де починається нижня смуга (для фону)
-        self.card.footer_top = footer.geometry().top()
-        self.card.update()
 
         # Позиція біля курсора
         cursor = cursor if cursor is not None else QCursor.pos()
@@ -347,60 +268,69 @@ class TrayPopup(QWidget):
         self.show()
         self.raise_()
 
-        # Геометрія відома лише після показу: уточнюємо межу нижньої смуги
-        self.card.footer_top = footer.geometry().top()
-        self.card.update()
+    def _device_list(self, devices, colors, theme, dpr, stale):
 
-    def _device_row(self, device, colors, theme, dpr):
+        content = QWidget()
+        content.setObjectName("popupList")
+        content.setStyleSheet("#popupList { background: transparent; }")
 
-        row = QWidget()
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(ROW_GAP)
 
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(8, 10, 8, 10)
-        layout.setSpacing(12)
+        for device in devices:
+            layout.addWidget(self._device_row(device, colors, theme, dpr, stale))
+
+        if len(devices) <= MAX_ROWS:
+            return content
+
+        # Праворуч місце для смуги прокрутки, щоб вона не закривала відсотки
+        layout.setContentsMargins(0, 0, 10, 0)
+
+        scroll = SmoothScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        scroll.setStyleSheet("background: transparent; border: none;")
+        scroll.setWidget(content)
+        scroll.setFixedHeight(MAX_ROWS * (ROW_HEIGHT + ROW_GAP) - ROW_GAP)
+
+        return scroll
+
+    def _device_row(self, device, colors, theme, dpr, stale):
 
         battery = device.get("battery")
-        color = battery_color(battery, theme)
 
-        # Значок пристрою в колі
-        layout.addWidget(
-            self._icon_label(
-                device_pixmap(device.get("kind", "other"), colors["text"], 16, dpr),
-                32,
-                f"background-color: {colors['icon_bg']}; border-radius: 16px;"
-            )
-        )
+        row = BatteryRow(radius=8, strip=3)
+        row.setFixedHeight(ROW_HEIGHT)
+        row.set_state(battery, theme, background="background", stale=stale)
 
-        # Назва з відсотком, під ними смужка
-        text = QVBoxLayout()
-        text.setSpacing(6)
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(12, 0, 12, 0)
+        layout.setSpacing(10)
 
-        top = QHBoxLayout()
-        top.setSpacing(8)
+        layout.addWidget(self._icon_label(
+            device_pixmap(device.get("kind", "other"), colors["text"], 20, dpr),
+            20
+        ))
 
         name = ElidedLabel(device["name"], colors["text"])
-        name.setFixedHeight(20)
         font = name.font()
         font.setPixelSize(14)
         name.setFont(font)
-        top.addWidget(name, 1)
+        layout.addWidget(name, 1)
 
-        percent_text = f"{battery}%" if battery is not None else "--%"
+        if battery is None:
+            level = QLabel("Немає даних")
+            level.setStyleSheet(f"color: {colors['secondary']}; font-size: 13px;")
+        else:
+            level = QLabel(f"{battery}%")
+            level.setStyleSheet(
+                f"color: {colors['text']}; font-size: 20px; font-weight: 600;"
+            )
 
-        # Низький заряд видно не лише за кольором: у мідній темі кольори близькі
-        if battery is not None and battery < CRITICAL_LEVEL:
-            percent_text = f"{WARNING_SIGN} {percent_text}"
-
-        percent = QLabel(percent_text)
-        percent.setStyleSheet(
-            f"color: {color}; font-size: 14px; font-weight: 600;"
-        )
-        top.addWidget(percent)
-
-        text.addLayout(top)
-        text.addWidget(LevelBar(battery, color, colors["bar_bg_rgba"]))
-
-        layout.addLayout(text, 1)
+        layout.addWidget(level)
 
         return row
 

@@ -1,80 +1,58 @@
-# Кольори інтерфейсу та заряду батареї для світлої й темної тем.
-# Значення взяті з палітри Windows 11 (Fluent Design).
+# Кольори інтерфейсу та заряду батареї для темної, світлої й мідної тем.
+# Картки й віконце трею непрозорі, тож текст читається за будь-якої
+# прозорості вікна: вона діє лише на фон.
 
 THEMES = {
     "dark": {
-        # Суцільний фон вікна, коли прозорість (Mica) недоступна, наприклад у Windows 10
-        "background": "#202020",
-        # Фон спливного віконця трею та меню
-        "popup": "#2C2C2C",
-        "popup_footer": "#202020",
-        "text": "#FFFFFF",
-        "secondary": "#C5C5C5",
-        "border": "#3D3D3D",
-        # Напівпрозорі шари поверх Mica (рядки QSS)
-        "card": "rgba(255, 255, 255, 0.05)",
-        "card_border": "rgba(255, 255, 255, 0.07)",
-        "icon_bg": "rgba(255, 255, 255, 0.08)",
-        "hover": "rgba(255, 255, 255, 0.06)",
-        "bar_bg": "rgba(255, 255, 255, 0.14)",
-        # Ті самі шари як кольори для малювання (QColor)
-        "bar_bg_rgba": (255, 255, 255, 36),
-        "hover_rgba": (255, 255, 255, 15),
-        "accent": "#4CC2FF",
+        # Фон вікна
+        "background": "#15171C",
+        # Картки, віконце трею та меню
+        "card": "#22252D",
+        "popup": "#22252D",
+        "popup_footer": "#15171C",
+        "text": "#F5F6FA",
+        "secondary": "#B9BECB",
+        "border": "#3B404C",
+        "hover": "#30343F",
+        # Заливка рядка, коли дані застарілі, і доріжка повзунка
+        "bar_bg": "#3B404C",
+        "accent": "#9DB8FF",
         "accent_text": "#000000",
-        "connected": "#6CCB5F",
-        "warning": "#FCE100",
-        # Повзунок: кружок, його обідок і незаповнена доріжка
-        "slider_handle": "#454545",
-        "slider_border": (0, 0, 0, 90),
-        "slider_groove": (255, 255, 255, 115),
+        "connected": "#5CD08A",
     },
     "light": {
-        "background": "#F3F3F3",
-        "popup": "#F9F9F9",
-        "popup_footer": "#EEEEEE",
-        "text": "#1A1A1A",
-        "secondary": "#5C5C5C",
-        "border": "#E0E0E0",
-        "card": "rgba(255, 255, 255, 0.72)",
-        "card_border": "rgba(0, 0, 0, 0.06)",
-        "icon_bg": "rgba(0, 0, 0, 0.05)",
-        "hover": "rgba(0, 0, 0, 0.04)",
-        "bar_bg": "rgba(0, 0, 0, 0.12)",
-        "bar_bg_rgba": (0, 0, 0, 31),
-        "hover_rgba": (0, 0, 0, 10),
-        "accent": "#005FB8",
+        # Фон вікна
+        "background": "#EEF0F4",
+        # Картки, віконце трею та меню
+        "card": "#FFFFFF",
+        "popup": "#FFFFFF",
+        "popup_footer": "#EEF0F4",
+        "text": "#1A1D26",
+        "secondary": "#505666",
+        "border": "#CDD2DC",
+        "hover": "#E6E9EF",
+        # Заливка рядка, коли дані застарілі, і доріжка повзунка
+        "bar_bg": "#D8DCE4",
+        "accent": "#2F4FC4",
         "accent_text": "#FFFFFF",
-        "connected": "#0F7B0F",
-        "warning": "#9D5D00",
-        # Повзунок: кружок, його обідок і незаповнена доріжка
-        "slider_handle": "#FFFFFF",
-        "slider_border": (0, 0, 0, 40),
-        "slider_groove": (0, 0, 0, 100),
+        "connected": "#08783F",
     },
     "copper": {
-        # Колір міді: на ньому білий текст лишається читабельним
-        "background": "#8A4A25",
-        "popup": "#8A4A25",
-        "popup_footer": "#743D1E",
-        "text": "#FFFFFF",
-        "secondary": "#F9E6D6",
-        "border": "#B5774D",
-        "card": "rgba(255, 255, 255, 0.08)",
-        "card_border": "rgba(255, 235, 215, 0.16)",
-        "icon_bg": "rgba(255, 235, 215, 0.18)",
-        "hover": "rgba(255, 235, 215, 0.12)",
-        "bar_bg": "rgba(255, 240, 225, 0.25)",
-        "bar_bg_rgba": (255, 240, 225, 64),
-        "hover_rgba": (255, 235, 215, 31),
-        "accent": "#FFDDBB",
-        "accent_text": "#2A1408",
-        "connected": "#C2FFE0",
-        "warning": "#FFF0B8",
-        # Повзунок: кружок, його обідок і незаповнена доріжка
-        "slider_handle": "#5E2F16",
-        "slider_border": (255, 221, 187, 110),
-        "slider_groove": (255, 240, 225, 110),
+        # Фон вікна
+        "background": "#2B1A12",
+        # Картки, віконце трею та меню
+        "card": "#40281B",
+        "popup": "#40281B",
+        "popup_footer": "#2B1A12",
+        "text": "#FFF6EE",
+        "secondary": "#E0C4AF",
+        "border": "#6B4632",
+        "hover": "#573827",
+        # Заливка рядка, коли дані застарілі, і доріжка повзунка
+        "bar_bg": "#6B4632",
+        "accent": "#FFBE8F",
+        "accent_text": "#000000",
+        "connected": "#8ADDA6",
     },
 }
 
@@ -82,40 +60,42 @@ THEMES = {
 # 0 — суцільний фон теми, 100 — фону немає зовсім.
 DEFAULT_TRANSPARENCY = 30
 
-# Головний акцентний колір Windows 11 (кнопки, перемикачі, виділення в меню)
-ACCENT_COLOR = "#0078D4"
-
-# Базовий акцент для кожної теми. У темному режимі бібліотека сама робить
-# кнопки світлішими, тож мідний акцент задано трохи насиченішим:
-# на кнопках вийде світла мідь #FFDDBB з темним текстом
+# Базовий акцент для кожної теми (кнопки, перемикачі). У темному режимі
+# бібліотека сама робить його світлішим: на кнопках вийде "accent" теми
 THEME_ACCENTS = {
-    "dark": ACCENT_COLOR,
-    "light": ACCENT_COLOR,
-    "copper": "#FFD6AE",
+    "dark": "#8AAAFF",
+    "light": "#2F4FC4",
+    "copper": "#FFB27A",
 }
 
 # Колір заряду за рівнем для кожної теми.
 # Береться перший рядок, де заряд не менший за поріг.
 BATTERY_LEVELS = [
     # поріг, темна, світла, мідна
-    (50, "#6CCB5F", "#0F7B0F", "#C2FFE0"),   # добрий заряд — зелений
-    (20, "#FCE100", "#9D5D00", "#FFF0B8"),   # низький — бурштиновий
-    (0, "#FF99A4", "#C42B1C", "#FFD6D2"),    # критичний — червоний
+    (50, "#5CD08A", "#08783F", "#8ADDA6"),   # добрий заряд — зелений
+    (20, "#FFBC4A", "#8C5600", "#FFD166"),   # низький — бурштиновий
+    (0, "#FF8578", "#C0271C", "#FF9C8F"),    # критичний — червоний
 ]
 
-# Номер стовпця в BATTERY_LEVELS для кожної теми
+# Заливка рядка-батареї для тих самих рівнів: приглушений відтінок,
+# на якому добре читається текст
+BATTERY_FILLS = [
+    # поріг, темна, світла, мідна
+    (50, "#1F4A34", "#CDEBD8", "#2F5A3E"),
+    (20, "#574016", "#FBE3B5", "#6B4A14"),
+    (0, "#5E2A2A", "#FAD4CF", "#73302A"),
+]
+
+# Номер стовпця в BATTERY_LEVELS і BATTERY_FILLS для кожної теми
 _LEVEL_COLUMN = {"dark": 1, "light": 2, "copper": 3}
 
-# Позначка біля низького заряду й помилок оновлення
-WARNING_SIGN = "\u26A0\uFE0F"
-
-# Нижче цього порогу цифри в треї теж стають червоними
+# Нижче цього порогу заряд критичний: пристрій пора зарядити
 CRITICAL_LEVEL = 20
 
 BATTERY_COLOR_UNKNOWN = {
-    "dark": "#9D9D9D",
-    "light": "#5C5C5C",
-    "copper": "#F9E6D6",
+    "dark": "#B9BECB",
+    "light": "#505666",
+    "copper": "#E0C4AF",
 }
 
 
@@ -134,10 +114,21 @@ def battery_color(battery, theme="dark"):
     if battery is None:
         return BATTERY_COLOR_UNKNOWN.get(theme, BATTERY_COLOR_UNKNOWN["dark"])
 
+    return _level_value(BATTERY_LEVELS, battery, theme)
+
+
+def battery_fill(battery, theme):
+    """Колір заливки рядка-батареї (theme — ключ теми)."""
+
+    return _level_value(BATTERY_FILLS, battery, theme)
+
+
+def _level_value(levels, battery, theme):
+
     column = _LEVEL_COLUMN.get(theme, 1)
 
-    for row in BATTERY_LEVELS:
+    for row in levels:
         if battery >= row[0]:
             return row[column]
 
-    return BATTERY_LEVELS[-1][column]
+    return levels[-1][column]

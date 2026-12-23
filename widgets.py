@@ -1,12 +1,13 @@
-# Спільні частини інтерфейсу: фоновий потік опитування Bluetooth-пристроїв
-# і підпис, що обрізає довгий текст.
+# Спільні частини інтерфейсу: фоновий потік опитування Bluetooth-пристроїв,
+# рядок-батарея і підпис, що обрізає довгий текст.
 
 import logging
 
-from PySide6.QtCore import QSize, Qt, QThread, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QPainter
-from PySide6.QtWidgets import QLabel, QSizePolicy
+from PySide6.QtCore import QRectF, QSize, Qt, QThread, Signal
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QLabel, QSizePolicy, QWidget
 
+from app_theme import THEMES, battery_color, battery_fill
 from windows_device_manager import get_bluetooth_devices
 
 logger = logging.getLogger(__name__)
@@ -77,3 +78,78 @@ class ElidedLabel(QLabel):
                 self.width()
             )
         )
+
+
+class BatteryRow(QWidget):
+    """Рядок пристрою, що сам виглядає як батарея.
+
+    Заливка займає стільки ширини, скільки лишилося заряду, а смужка
+    вздовж низу повторює її яскравим кольором рівня.
+    """
+
+    def __init__(self, radius, strip, dashed=False, parent=None):
+        """radius: заокруглення; strip: товщина нижньої смужки;
+        dashed: порожній рядок з пунктирною рамкою (не підключено)."""
+
+        super().__init__(parent)
+
+        self._radius = radius
+        self._strip = strip
+        self._dashed = dashed
+
+        self._battery = None
+        self._background = QColor()
+        self._border = QColor()
+        self._fill = QColor()
+        self._edge = QColor()
+
+    def set_state(self, battery, theme, background="card", stale=False):
+        """battery: відсотки або None; background: ключ кольору в THEMES;
+        stale: дані застарілі, заливка сіра."""
+
+        colors = THEMES[theme]
+
+        self._battery = battery
+        self._background = QColor(colors[background])
+        self._border = QColor(colors["border"])
+
+        if battery is not None:
+            self._fill = QColor(
+                colors["bar_bg"] if stale else battery_fill(battery, theme)
+            )
+            self._edge = QColor(
+                colors["secondary"] if stale else battery_color(battery, theme)
+            )
+
+        self.update()
+
+    def paintEvent(self, event):
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        rect = QRectF(self.rect())
+
+        if self._dashed:
+            painter.setPen(QPen(self._border, 1, Qt.PenStyle.DashLine))
+            painter.drawRoundedRect(
+                rect.adjusted(0.5, 0.5, -0.5, -0.5), self._radius, self._radius
+            )
+            return
+
+        shape = QPainterPath()
+        shape.addRoundedRect(rect, self._radius, self._radius)
+        painter.fillPath(shape, self._background)
+
+        if not self._battery:
+            return
+
+        width = rect.width() * min(self._battery, 100) / 100
+
+        for top, color in (
+            (0, self._fill),
+            (rect.height() - self._strip, self._edge),
+        ):
+            part = QPainterPath()
+            part.addRect(QRectF(0, top, width, rect.height() - top))
+            painter.fillPath(shape.intersected(part), color)

@@ -15,7 +15,6 @@ from PySide6.QtCore import (
     QRect,
     QTimer,
     QSettings,
-    QSize,
     Qt,
 )
 
@@ -31,7 +30,6 @@ from qfluentwidgets import (
     FluentWindow,
     FluentIcon,
     MenuAnimationType,
-    NavigationItemPosition,
     RoundMenu,
     Theme,
     setCustomStyleSheet,
@@ -39,8 +37,9 @@ from qfluentwidgets import (
     setThemeColor,
 )
 
-from app_theme import ACCENT_COLOR, DEFAULT_TRANSPARENCY, THEME_ACCENTS, THEMES
+from app_theme import DEFAULT_TRANSPARENCY, THEME_ACCENTS, THEMES, battery_fill
 from device_icons import detect_device_type
+from tray_icon import make_no_devices_icon, make_tray_icon, taskbar_is_light
 from tray_popup import TrayPopup, popup_position
 from window_place import choose_place, default_place, screen_for
 
@@ -51,14 +50,17 @@ from page_devices import (
     update_muted_colors,
 )
 from page_search import SearchPageMixin
-from page_settings import SettingsPageMixin
+from page_settings import DEFAULT_THEME, THEME_KEYS, SettingsPageMixin
 
 ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
     "BluetoothDeviceMonitor.BluetoothBattery"
 )
 
 setTheme(Theme.DARK)
-setThemeColor(ACCENT_COLOR)
+setThemeColor(THEME_ACCENTS["dark"])
+
+# Висота рядка заголовка вікна
+TITLE_BAR_HEIGHT = 36
 
 # Атрибут Windows 11, що задає системний фон вікна (1 — без фону)
 DWMWA_SYSTEMBACKDROP_TYPE = 38
@@ -77,15 +79,6 @@ def glass_supported():
         sys.platform == "win32"
         and sys.getwindowsversion().build >= 17134
     )
-
-
-# Назви тем у налаштуваннях -> ключі THEMES
-THEME_KEYS = {
-    "Темна": "dark",
-    "Світла": "light",
-    "Мідна": "copper",
-}
-DEFAULT_THEME = "Темна"
 
 
 class BluetoothMonitor(
@@ -107,6 +100,9 @@ class BluetoothMonitor(
 
         self.setWindowTitle("Bluetooth Battery")
 
+        # Менше вікно обрізало б кнопки
+        self.setMinimumSize(560, 320)
+
         icon_path = os.path.join(
             os.path.dirname(os.path.abspath(__file__)),
             "bluetooth_battery.ico"
@@ -114,6 +110,8 @@ class BluetoothMonitor(
 
         self.app_icon = QIcon(icon_path)
         self.setWindowIcon(self.app_icon)
+        self.titleBar.setFixedHeight(TITLE_BAR_HEIGHT)
+        self.widgetLayout.setContentsMargins(0, TITLE_BAR_HEIGHT, 0, 0)
         self.titleBar.hBoxLayout.insertSpacing(1, 12)
         self.titleBar.hBoxLayout.setContentsMargins(16, 0, 0, 0)
 
@@ -154,17 +152,8 @@ class BluetoothMonitor(
         # Лише після цього можна запускати оновлення пристроїв.
         self.init_interfaces()
 
-        # Ліва панель завжди розгорнута, як у Параметрах Windows 11
-        nav = self.navigationInterface
-        nav.setReturnButtonVisible(False)
-        nav.setExpandWidth(220)
-        nav.setMinimumExpandWidth(700)
-        nav.setCollapsible(False)
-        nav.setMenuButtonVisible(False)
-
-        # Без кнопки меню пункти піднялися б під заголовок вікна:
-        # лишаємо над ними порожнє місце такої ж висоти
-        nav.panel.topLayout.insertSpacing(0, 40)
+        # Бокової панелі немає: «Налаштування» відкриває шестерня вгорі сторінки
+        self.navigationInterface.hide()
 
         # Окремі значки системного трею для пристроїв
         self.device_tray_icons = {}
@@ -172,7 +161,9 @@ class BluetoothMonitor(
         # Системний трей
         self.tray_icon = QSystemTrayIcon(self)
 
-        self.tray_icon.setIcon(self.app_icon)
+        # Який вигляд значка зараз: (чи є пристрої без заряду, світла панель)
+        self.app_tray_state = None
+        self.update_app_tray_icon(False, taskbar_is_light())
 
         # Контекстне меню в стилі Windows 11 (тема підхоплюється сама)
         self.tray_menu = RoundMenu(parent=self)
@@ -195,7 +186,7 @@ class BluetoothMonitor(
         self.tray_popup.settings_requested.connect(self.show_settings_page)
         # Значок програми в треї видно, лише коли немає жодного значка
         # пристрою (нічого не підключено): тоді через нього можна відкрити
-        # програму. Будь-який клік по ньому відкриває вікно
+        # програму: ЛКМ відкриває вікно, ПКМ — меню
         self.tray_icon.setToolTip("Bluetooth Battery: немає підключених пристроїв")
         self.tray_icon.activated.connect(self.on_app_tray_activated)
         self.tray_icon.show()
@@ -231,21 +222,17 @@ class BluetoothMonitor(
         self.init_settings_page()
 
         self.addSubInterface(
-            self.dashboard,
-            FluentIcon.IOT,
-            "Пристрої"
+            self.dashboard, FluentIcon.IOT, "Пристрої", isTransparent=True
         )
 
-        # Пошук більше не окрема вкладка: він відкривається вікном
-        # «Додати пристрій» з вкладки «Пристрої»
-        self.scanner_page.setParent(self)
-        self.scanner_page.hide()
+        self.addSubInterface(
+            self.scanner_page, FluentIcon.ADD, "Додати пристрій",
+            isTransparent=True
+        )
 
         self.addSubInterface(
-            self.settings_page,
-            FluentIcon.SETTING,
-            "Налаштування",
-            NavigationItemPosition.BOTTOM
+            self.settings_page, FluentIcon.SETTING, "Налаштування",
+            isTransparent=True
         )
         self.apply_app_theme()
 
@@ -269,12 +256,11 @@ class BluetoothMonitor(
 
         self.apply_app_theme()
 
-        # Наші власні кольори в картках і таблиці перемальовуємо
+        # Наші власні кольори в рядках перемальовуємо
         if self.last_devices is not None:
             self.display_windows_devices(self.last_devices)
 
-        if self.last_scan_devices is not None:
-            self.display_devices(self.last_scan_devices)
+        self.render_search()
 
         self.set_refresh_icon()
         self.apply_tray_menu_theme()
@@ -287,13 +273,8 @@ class BluetoothMonitor(
     def style_menu(self, menu):
         """Кольори випадного меню бібліотеки: меню трею, список вибору теми.
 
-        Бібліотека знає лише світлий і темний режими, тож для мідної теми
-        фарбуємо меню її кольорами; для інших повертаємо стандартний вигляд.
+        Бібліотека знає лише стандартні світлий і темний вигляд.
         """
-
-        if self.theme_key() != "copper":
-            setCustomStyleSheet(menu, "", "")
-            return
 
         c = self.theme_colors()
 
@@ -328,7 +309,7 @@ class BluetoothMonitor(
         """
 
         setTheme(Theme.LIGHT if key == "light" else Theme.DARK)
-        setThemeColor(THEME_ACCENTS.get(key, ACCENT_COLOR))
+        setThemeColor(THEME_ACCENTS[key])
 
         self.apply_glass()
 
@@ -439,31 +420,26 @@ class BluetoothMonitor(
                 color: {c['secondary']};
             }}
 
-            QLabel#iconCircle {{
-                background-color: {c['icon_bg']};
-                border-radius: 20px;
+            QFrame#settingRow {{
+                background-color: {c['card']};
+                border-radius: 10px;
             }}
 
-            QProgressBar#batteryBar {{
-                background-color: {c['bar_bg']};
-                border: none;
-                border-radius: 2px;
-            }}
-
-            QProgressBar#batteryBar::chunk {{
-                background-color: {c['accent']};
-                border-radius: 2px;
+            QFrame#errorBand {{
+                background-color: {battery_fill(0, self.theme_key())};
+                border-radius: 10px;
             }}
         """
 
         for page in (self.dashboard, self.scanner_page, self.settings_page):
             page.setStyleSheet(page_style)
 
-        self.apply_settings_cards_theme()
+        self.apply_settings_theme()
 
-        # Колір помилки оновлення теж залежить від теми
-        if self.last_error:
-            self.show_update_status()
+        # Елементи сторінки «Пристрої», що малюються самі
+        self.empty_row.set_state(None, self.theme_key())
+        self.disconnected_toggle.set_color(c["secondary"])
+        self.show_update_status()
 
     def show_settings_page(self):
         self.show_window()
@@ -499,10 +475,10 @@ class BluetoothMonitor(
                 "battery": int(battery) if battery is not None else None,
             }
 
-        # Спершу пристрої з відомим зарядом
+        # Найнижчий заряд угорі, пристрої без даних про заряд — унизу
         return sorted(
             devices.values(),
-            key=lambda item: item["battery"] is None
+            key=lambda item: (item["battery"] is None, item["battery"] or 0)
         )
 
     def show_tray_popup(self):
@@ -516,32 +492,42 @@ class BluetoothMonitor(
             self.tray_popup.hide()
             return
 
-        # Значок одразу в масштабі екрана: інакше на 150–200% він обрізаний
-        app_pixmap = self.app_icon.pixmap(
-            QSize(16, 16), self.tray_popup.devicePixelRatioF()
-        )
-
         self.tray_popup.show_devices(
             self.popup_devices(),
             self.theme_colors(),
             self.theme_key(),
-            app_pixmap,
             updated_text=self.update_status_text(),
             update_failed=bool(self.last_error),
         )
 
     def on_app_tray_activated(self, reason):
-        """Значок програми (нічого не підключено): ЛКМ чи ПКМ відкриває вікно."""
+        """Значок програми (заряду немає): ЛКМ відкриває вікно, ПКМ — меню."""
 
-        if reason in (
+        if reason == QSystemTrayIcon.ActivationReason.Context:
+            self.on_tray_activated(reason)
+
+        elif reason in (
             QSystemTrayIcon.ActivationReason.Trigger,
             QSystemTrayIcon.ActivationReason.DoubleClick,
-            QSystemTrayIcon.ActivationReason.Context,
         ):
             self.tray_popup.hide()
             self.show_window()
 
-    def update_app_tray_visibility(self):
+    def update_app_tray_icon(self, unknown, light_taskbar):
+        """«?», якщо пристрої є, але без даних про заряд; інакше знак Bluetooth."""
+
+        state = (unknown, light_taskbar)
+
+        if state == self.app_tray_state:
+            return
+
+        self.app_tray_state = state
+        self.tray_icon.setIcon(
+            make_tray_icon(None, light_taskbar) if unknown
+            else make_no_devices_icon(light_taskbar)
+        )
+
+    def update_app_tray(self, light_taskbar):
         """Показує значок програми в треї, коли немає значків пристроїв."""
 
         if getattr(self, "force_quit", False):
@@ -549,6 +535,8 @@ class BluetoothMonitor(
 
         # Пристрій може бути підключений, але не повідомляти свій заряд
         count = len(self.popup_devices())
+
+        self.update_app_tray_icon(count > 0, light_taskbar)
 
         self.tray_icon.setToolTip(
             f"Bluetooth Battery: підключено {device_count_text(count)}, заряд невідомий"
@@ -594,14 +582,14 @@ class BluetoothMonitor(
         menu.exec(pos, aniType=animation)
 
     def mark_updated(self):
-        # Час останнього оновлення: у заголовку вкладки й у віконці трею
+        # Час останнього оновлення: у заголовку сторінки й у віконці трею
         self.last_update_time = datetime.now().strftime("%H:%M")
         self.last_update_text = f"Оновлено о {self.last_update_time}"
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
 
-        # Кнопки меню над навігацією немає, тож заголовок зі значком
+        # Бокової панелі немає, тож заголовок зі значком
         # починається від самого лівого краю вікна, як у Windows 11
         self.titleBar.move(0, 0)
         self.titleBar.resize(self.width(), self.titleBar.height())

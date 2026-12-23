@@ -56,7 +56,7 @@ class BluetoothScanner(QThread):
             except Exception as error:
                 logger.warning("Не вдалося отримати Classic-пристрої: %s", error)
 
-            # Які з них уже сполучені з Windows: для решти вкладка «Пошук»
+            # Які з них уже сполучені з Windows: для решти сторінка «Додати пристрій»
             # покаже кнопку «Підключити». None — невідомо (тоді лише «Додати»)
             paired = get_paired_addresses()
 
@@ -108,7 +108,7 @@ class BluetoothScanner(QThread):
 
             device, advertisement = result
 
-            # Порожня назва: вкладка «Пошук» покаже сіре «Без назви»
+            # Порожня назва: програма покаже сіре «Без назви»
             name = advertisement.local_name or device.name or ""
 
             devices.append({

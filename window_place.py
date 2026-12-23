@@ -6,7 +6,7 @@
 from PySide6.QtCore import QRect, QSize
 
 # Розмір вікна під час першого запуску, якщо екран дозволяє
-DEFAULT_SIZE = QSize(1100, 750)
+DEFAULT_SIZE = QSize(760, 600)
 
 # Найменший відступ від країв екрана під час першого запуску
 DEFAULT_MARGIN = 24
