@@ -4,6 +4,7 @@ from PySide6.QtWidgets import QApplication
 
 import app_log
 from single_instance import SingleInstance
+from threads import finish_process
 
 if __name__ == "__main__":
     app_log.setup()
@@ -35,4 +36,4 @@ if __name__ == "__main__":
     if not background:
         window.show()
 
-    sys.exit(app.exec())
+    sys.exit(finish_process(app.exec()))

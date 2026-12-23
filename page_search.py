@@ -34,7 +34,8 @@ from qfluentwidgets import (
 from app_theme import battery_color
 from bt_pairing import PairingThread, is_bluetooth_address
 from device_manager import BluetoothScanner
-from page_devices import POLL_INTERVAL_MS, make_scroll_page, muted, page_header
+from page_devices import make_scroll_page, muted, page_header
+from threads import start_thread
 
 SCAN_TEXT = "Почати пошук"
 SCANNING_TEXT = "Виконується пошук..."
@@ -300,6 +301,7 @@ class SearchPageMixin:
         self.scan_button.setText(SCANNING_TEXT)
         self.scan_status.setText("Виконується пошук...")
 
+        self.scan_failed = False
         self.scanned_devices.clear()
         self.last_scan_devices = None
 
@@ -319,7 +321,7 @@ class SearchPageMixin:
             self.scan_finished
         )
 
-        self.scanner.start()
+        start_thread(self.scanner)
 
     def saved_addresses(self):
 
@@ -605,10 +607,9 @@ class SearchPageMixin:
         thread.done.connect(
             lambda ok, message, n=name, a=address: self.pair_finished(n, a, ok, message)
         )
-        thread.finished.connect(thread.deleteLater)
 
         self.pair_thread = thread
-        thread.start()
+        start_thread(thread)
 
     def pair_finished(self, name, address, ok, message):
 
@@ -648,32 +649,26 @@ class SearchPageMixin:
 
     def show_scan_error(self, error):
 
-        # Зупиняємо анімацію, якщо пошук завершився помилкою
-        self.refresh_icon_timer.stop()
-        self.refresh_angle = 0
-        self.refresh_button.setIcon(QIcon(self.refresh_icon_pixmap))
-        self.scan_button.setEnabled(True)
-        self.scan_button.setText(SCAN_TEXT)
+        # Після помилки ще прийде scan_finished: він увімкне кнопку,
+        # але не замінить цей текст
+        self.scan_failed = True
 
         self.scan_status.setText(
             f"Помилка: {error}"
         )
 
     def scan_finished(self):
-        self.refresh_icon_timer.stop()
-        self.windows_status.setText(self.last_update_text)
-        self.refresh_angle = 0
 
-        self.refresh_button.setIcon(
-            QIcon(self.refresh_icon_pixmap)
-        )
+        self.scanner = None
 
         self.scan_button.setEnabled(True)
         self.scan_button.setText(SCAN_TEXT)
 
         count = self.table.rowCount()
 
-        if count > 0:
+        if self.scan_failed:
+            pass  # Лишаємо на екрані текст помилки
+        elif count > 0:
             finished_at = datetime.now().strftime("%H:%M")
             self.scan_status.setText(
                 f"Знайдено: {count} · пошук завершено о {finished_at}"
@@ -682,14 +677,4 @@ class SearchPageMixin:
             self.scan_status.setText("Пристроїв не знайдено")
 
         # Оновлюємо картки після завершення сканування
-        QTimer.singleShot(
-            POLL_INTERVAL_MS,
-            self.refresh_windows_devices
-        )
-
-        # Безпечне видалення завершеного сканера
-        if self.scanner is not None:
-            self.scanner.finished.connect(
-                self.scanner.deleteLater
-            )
-            self.scanner = None
+        self.refresh_windows_devices()

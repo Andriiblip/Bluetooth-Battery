@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import uuid
 
 from winrt.windows.devices.bluetooth import (
@@ -21,6 +22,11 @@ from winrt.windows.storage.streams import DataReader
 
 from gamepad_battery import is_switch_controller_name, read_switch_batteries
 
+logger = logging.getLogger(__name__)
+
+# Скільки чекати на одне опитування Windows (секунди). Без обмеження завислий
+# запит зупинив би всі наступні опитування до перезапуску програми.
+POLL_TIMEOUT_S = 60
 
 # Налагоджувальні повідомлення в консоль (True, щоб бачити, що знаходить Windows)
 DEBUG = False
@@ -55,6 +61,35 @@ def log(*args):
 
     if DEBUG:
         print(*args)
+
+
+# Помилки, які вже є в журналі
+_logged_errors = set()
+
+
+def log_error(where, error):
+    """Пише помилку в журнал один раз: опитування повторюється щопівхвилини."""
+
+    key = (where, repr(error))
+
+    if key in _logged_errors or len(_logged_errors) >= 200:
+        return
+
+    _logged_errors.add(key)
+    logger.warning("%s: %r", where, error)
+
+
+def run_with_timeout(work):
+    """Виконує корутину, але не довше за POLL_TIMEOUT_S."""
+
+    async def limited():
+        return await asyncio.wait_for(work, POLL_TIMEOUT_S)
+
+    try:
+        return asyncio.run(limited())
+
+    except asyncio.TimeoutError:
+        raise TimeoutError("Windows не відповіла вчасно") from None
 
 
 def format_bluetooth_address(address):
@@ -195,7 +230,7 @@ def device_selector(device_class):
             )
 
         except Exception as error:
-            log("Селектор за станом підключення недоступний:", error)
+            log_error("Селектор за станом підключення", error)
 
     return device_class.get_device_selector()
 
@@ -315,7 +350,7 @@ class WindowsBluetoothManager:
                     battery = await self.read_battery_fast(device)
 
                 except Exception as error:
-                    log("FAST BATTERY PATH ERROR:", repr(error))
+                    log_error("Швидке читання заряду", error)
                     battery = None
 
                 if battery is not None:
@@ -324,7 +359,7 @@ class WindowsBluetoothManager:
             return await self.read_battery_full(device)
 
         except Exception as error:
-            log("BATTERY ERROR:", device_id, repr(error))
+            log_error(f"Читання заряду {device_id}", error)
             return None
 
         finally:
@@ -358,7 +393,7 @@ class WindowsBluetoothManager:
             )
 
         except Exception as error:
-            log("WINDOWS BATTERY ERROR:", repr(error))
+            log_error("Заряд від Windows", error)
             return None
 
         for node in nodes:
@@ -442,7 +477,7 @@ class WindowsBluetoothManager:
                 })
 
             except Exception as error:
-                log(f"BLE device error: {error}")
+                log_error(f"BLE-пристрій {info.id}", error)
 
             finally:
                 if device is not None:
@@ -546,7 +581,7 @@ class WindowsBluetoothManager:
                 })
 
             except Exception as error:
-                log("Classic Bluetooth error:", error)
+                log_error(f"Classic-пристрій {info.id}", error)
 
             finally:
                 if device is not None:
@@ -595,7 +630,7 @@ class WindowsBluetoothManager:
                 })
 
         except Exception as error:
-            log("AEP device error:", error)
+            log_error("Додатковий пошук пристроїв", error)
 
         return devices
 
@@ -640,13 +675,13 @@ def get_bluetooth_devices():
 
         return result
 
-    return asyncio.run(collect_devices())
+    return run_with_timeout(collect_devices())
 
 
 def get_classic_bluetooth_devices():
 
     manager = WindowsBluetoothManager()
 
-    return asyncio.run(
+    return run_with_timeout(
         manager.get_classic_devices()
     )

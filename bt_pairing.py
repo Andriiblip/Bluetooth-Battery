@@ -14,6 +14,8 @@ import uuid
 
 from PySide6.QtCore import QThread, Signal
 
+from threads import run_interruptible
+
 logger = logging.getLogger(__name__)
 
 # Bluetooth-адреса у вигляді AA:BB:CC:DD:EE:FF
@@ -594,6 +596,10 @@ async def reconnect_device(address):
         le.close()
 
 
+# Скільки чекати на список сполучених пристроїв (секунди)
+PAIRED_TIMEOUT_S = 20
+
+
 async def _paired_addresses():
 
     from winrt.windows.devices.bluetooth import BluetoothDevice, BluetoothLEDevice
@@ -618,9 +624,11 @@ def get_paired_addresses():
     """Адреси всіх сполучених з Windows пристроїв (AA:BB:...), або None при помилці."""
 
     try:
-        return asyncio.run(_paired_addresses())
+        return asyncio.run(
+            asyncio.wait_for(_paired_addresses(), PAIRED_TIMEOUT_S)
+        )
     except Exception as error:
-        logger.warning("Не вдалося отримати сполучені пристрої: %s", error)
+        logger.warning("Не вдалося отримати сполучені пристрої: %r", error)
         return None
 
 
@@ -639,14 +647,23 @@ class PairingThread(QThread):
     def run(self):
 
         try:
+            # Сполучення й підключення під час виходу з програми скасовуємо.
+            # Аудіослужби при цьому однаково вмикаються назад: перезапуск
+            # іде в окремому потоці, і asyncio.run чекає на його завершення
             if self.action == "pair":
-                ok, message = asyncio.run(
-                    pair_device(self.address, self.pin_shown.emit, self.device_id)
+                work = pair_device(
+                    self.address, self.pin_shown.emit, self.device_id
                 )
+                ok, message = asyncio.run(run_interruptible(self, work))
             elif self.action == "reconnect":
-                ok, message = asyncio.run(reconnect_device(self.address))
+                work = reconnect_device(self.address)
+                ok, message = asyncio.run(run_interruptible(self, work))
             else:
                 ok, message = asyncio.run(unpair_device(self.address))
+
+        except asyncio.CancelledError:
+            logger.info("Дію %s для %s скасовано", self.action, self.address)
+            return
 
         except Exception as error:
             logger.exception("Помилка дії %s для %s", self.action, self.address)

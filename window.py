@@ -613,7 +613,7 @@ class BluetoothMonitor(
         QTimer.singleShot(0, self.redraw_last_devices)
 
     def redraw_last_devices(self):
-        # Поки вікно було сховане, час оновлення не міняли: оновлюємо його зараз
+        # Дані ті самі, тож час останнього оновлення не змінюємо
         if self.last_devices is not None:
             self.display_windows_devices(self.last_devices)
 
@@ -626,6 +626,7 @@ class BluetoothMonitor(
     def exit_application(self):
 
         self.force_quit = True
+        self.refresh_timer.stop()
 
         # Приховуємо індикатори окремих пристроїв
         for tray_icon in self.device_tray_icons.values():
@@ -647,18 +648,7 @@ class BluetoothMonitor(
     def closeEvent(self, event):
 
         if self.force_quit:
-
-            # Очікуємо завершення потоку моніторингу
-            if (
-                self.monitor_thread is not None
-                and self.monitor_thread.isRunning()
-            ):
-                self.monitor_thread.quit()
-
-                if not self.monitor_thread.wait(5000):
-                    event.ignore()
-                    return
-
+            # На фонові потоки чекає main.py (threads.finish_process)
             event.accept()
 
         else:

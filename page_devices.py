@@ -41,6 +41,7 @@ from winotify import Notification, audio
 from app_theme import THEMES, battery_color
 from bt_pairing import PairingThread, is_bluetooth_address
 from device_icons import DEFAULT_KIND, detect_device_type, device_pixmap
+from threads import start_thread
 from tray_icon import make_tray_icon, taskbar_is_light
 from widgets import WindowsMonitorThread
 
@@ -53,6 +54,14 @@ POLL_INTERVAL_MS = 30000
 # повний інтервал POLL_INTERVAL_MS. Як тільки пристрій знайдеться, повертаємось
 # до звичайного інтервалу.
 FAST_POLL_DELAYS_MS = [3000, 6000, 10000]
+
+# Скільки щонайменше крутиться значок кнопки «Оновити»: саме опитування
+# триває частку секунди, і без цього натискання було б непомітним
+REFRESH_SPIN_MS = 600
+
+# Повторне сповіщення про поріг можливе, лише коли заряд піднявся вище за нього
+# на стільки відсотків: інакше коливання 50–51% давало б сповіщення щоразу
+NOTIFY_RESET_MARGIN = 3
 
 # Ширина смужки заряду в картці
 CARD_BAR_WIDTH = 180
@@ -498,9 +507,21 @@ class DevicesPageMixin:
         self.refresh_button.setIcon(QIcon(rotated))
 
     def refresh_now(self):
-        self.windows_status.setText("Оновлення пристроїв...")
+        """Кнопка «Оновити»: одразу перечитує пристрої та їхній заряд."""
+
         self.refresh_icon_timer.start()
-        self.start_scan()
+        QTimer.singleShot(REFRESH_SPIN_MS, self.stop_refresh_animation)
+        self.refresh_windows_devices()
+
+    def stop_refresh_animation(self):
+
+        # Опитування ще триває: значок зупинить monitor_finished
+        if self.monitor_thread is not None:
+            return
+
+        self.refresh_icon_timer.stop()
+        self.refresh_angle = 0
+        self.refresh_button.setIcon(QIcon(self.refresh_icon_pixmap))
 
     def refresh_windows_devices(self):
 
@@ -515,7 +536,7 @@ class DevicesPageMixin:
         self.monitor_thread = WindowsMonitorThread()
 
         self.monitor_thread.devices_updated.connect(
-            self.display_windows_devices
+            self.devices_polled
         )
 
         self.monitor_thread.monitor_error.connect(
@@ -526,16 +547,14 @@ class DevicesPageMixin:
             self.monitor_finished
         )
 
-        self.monitor_thread.start()
+        start_thread(self.monitor_thread)
 
     def monitor_finished(self):
 
-        thread = self.monitor_thread
-
-        if thread is not None:
-            thread.deleteLater()
-
         self.monitor_thread = None
+
+        if self.refresh_icon_timer.isActive():
+            QTimer.singleShot(REFRESH_SPIN_MS, self.stop_refresh_animation)
 
     def update_device_tray_icon(self, key, name, battery, light_taskbar=None):
 
@@ -604,14 +623,30 @@ class DevicesPageMixin:
 
         self.update_disconnected_section()
 
+    def devices_polled(self, devices):
+        """Свіжі дані від Windows (на відміну від перемальовування старих)."""
+
+        self.mark_updated()
+        self.windows_status.setText(self.last_update_text)
+
+        # Якщо одразу після старту підключених пристроїв ще не видно,
+        # пробуємо ще раз швидше, а не чекаємо повний інтервал опитування
+        if any(device.get("status") == "Connected" for device in devices):
+            self.fast_poll_attempts = 0
+        elif self.fast_poll_attempts < len(FAST_POLL_DELAYS_MS):
+
+            delay = FAST_POLL_DELAYS_MS[self.fast_poll_attempts]
+            self.fast_poll_attempts += 1
+
+            QTimer.singleShot(delay, self.refresh_windows_devices)
+
+        self.display_windows_devices(devices)
+
     def display_windows_devices(self, devices):
 
         # Запам'ятовуємо останні дані: ними можна швидко оновити вікно,
         # коли його відкриють, не опитуючи Windows ще раз
         self.last_devices = devices
-
-        self.mark_updated()
-        self.windows_status.setText(self.last_update_text)
 
         theme_key = self.theme_key()
         tc = self.theme_colors()
@@ -632,17 +667,6 @@ class DevicesPageMixin:
 
             if key:
                 found_devices[key] = device
-
-        # Якщо одразу після старту підключених пристроїв ще не видно,
-        # пробуємо ще раз швидше, а не чекаємо повний інтервал опитування
-        if found_devices:
-            self.fast_poll_attempts = 0
-        elif self.fast_poll_attempts < len(FAST_POLL_DELAYS_MS):
-
-            delay = FAST_POLL_DELAYS_MS[self.fast_poll_attempts]
-            self.fast_poll_attempts += 1
-
-            QTimer.singleShot(delay, self.refresh_windows_devices)
 
         # Пристрої, додані кнопкою «Додати» у вкладці «Пошук».
         # Підключені вже є в списку від Windows; решту показуємо
@@ -719,7 +743,7 @@ class DevicesPageMixin:
 
             # Сповіщення перевіряємо щоразу: це дешево
             if battery is not None:
-                self.check_battery_notifications(battery, name)
+                self.check_battery_notifications(battery, name, key)
 
             self.place_device_card(key, connected)
 
@@ -924,11 +948,10 @@ class DevicesPageMixin:
         thread.done.connect(
             lambda ok, message, n=name: self.card_action_finished(n, ok, message)
         )
-        thread.finished.connect(thread.deleteLater)
 
         # Той самий слот, що й «Забути»: одна дія з карткою за раз
         self.unpair_thread = thread
-        thread.start()
+        start_thread(thread)
 
         InfoBar.info(
             name, "Підключення...", parent=self,
@@ -971,10 +994,9 @@ class DevicesPageMixin:
         thread.done.connect(
             lambda ok, message, n=name, a=address: self.forget_finished(n, a, ok, message)
         )
-        thread.finished.connect(thread.deleteLater)
 
         self.unpair_thread = thread
-        thread.start()
+        start_thread(thread)
 
     def forget_finished(self, name, address, ok, message):
 
@@ -1027,14 +1049,14 @@ class DevicesPageMixin:
 
         toast = Notification(
             app_id="Bluetooth Battery",
-            title=title,
-            msg=message
+            title=toast_text(title),
+            msg=toast_text(message)
         )
 
         toast.set_audio(audio.Default, loop=False)
         toast.show()
 
-    def check_battery_notifications(self, battery, device_name):
+    def check_battery_notifications(self, battery, device_name, device_key):
 
         battery_level = int(battery)
 
@@ -1054,11 +1076,13 @@ class DevicesPageMixin:
 
         for threshold, checkbox, title in thresholds:
 
-            notification_key = (device_name, threshold)
+            # За адресою, а не назвою: назви двох пристроїв можуть збігатися
+            notification_key = (device_key, threshold)
 
             if battery_level > threshold:
                 # Заряд знову вищий за поріг (зарядили): можна повідомити ще раз
-                self.notified_thresholds.discard(notification_key)
+                if battery_level > threshold + NOTIFY_RESET_MARGIN:
+                    self.notified_thresholds.discard(notification_key)
                 continue
 
             if notification_key in self.notified_thresholds:
@@ -1085,6 +1109,25 @@ class DevicesPageMixin:
             title,
             f"{device_name}: залишилося {battery_level}% заряду{ending}"
         )
+
+
+def toast_text(text):
+    """Текст, безпечний для сповіщення.
+
+    winotify вставляє його в скрипт PowerShell, тож назва пристрою на кшталт
+    «$(команда)» без цього виконалася б як команда.
+    """
+
+    # Прибираємо переноси рядків і невидимі керівні символи
+    text = "".join(
+        char if char.isprintable() else " " for char in str(text)
+    )
+
+    # Кінець блоку CDATA, у якому стоїть текст
+    text = text.replace("]]>", "]] >")
+
+    # Спецсимволи PowerShell
+    return text.replace("`", "``").replace("$", "`$")
 
 
 def address_key(address):

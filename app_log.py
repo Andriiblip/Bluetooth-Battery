@@ -28,6 +28,36 @@ def log_path():
     return os.path.join(log_dir(), LOG_NAME)
 
 
+def log_qt_messages():
+    """Пише в журнал попередження й аварійні повідомлення Qt.
+
+    Перед аварійним закриттям Qt повідомляє причину: інакше вона б загубилася.
+    Однакові повідомлення пишемо один раз.
+    """
+
+    from PySide6.QtCore import QtMsgType, qInstallMessageHandler
+
+    levels = {
+        QtMsgType.QtWarningMsg: logging.WARNING,
+        QtMsgType.QtCriticalMsg: logging.ERROR,
+        QtMsgType.QtFatalMsg: logging.CRITICAL,
+    }
+    seen = set()
+
+    def handler(kind, _context, message):
+        level = levels.get(kind)
+
+        if level is None or message in seen:
+            return
+
+        if len(seen) < 200:
+            seen.add(message)
+
+        logging.getLogger("qt").log(level, message)
+
+    qInstallMessageHandler(handler)
+
+
 def setup():
     """Вмикає запис у файл і перехоплення неперехоплених помилок."""
 
@@ -76,5 +106,7 @@ def setup():
 
     sys.excepthook = excepthook
     threading.excepthook = thread_excepthook
+
+    log_qt_messages()
 
     root._bt_battery_ready = True

@@ -5,6 +5,7 @@ import logging
 from PySide6.QtCore import QThread, Signal
 from bleak import BleakScanner
 from bt_pairing import discover_devices, get_paired_addresses
+from threads import run_interruptible
 from windows_device_manager import get_classic_bluetooth_devices
 
 logger = logging.getLogger(__name__)
@@ -18,7 +19,9 @@ class BluetoothScanner(QThread):
 
     def run(self):
         try:
-            devices = asyncio.run(self.scan_devices())
+            devices = asyncio.run(
+                run_interruptible(self, self.scan_devices())
+            )
 
             # Отримуємо Classic Bluetooth-пристрої Windows
             try:
@@ -71,6 +74,9 @@ class BluetoothScanner(QThread):
             logger.info("Пошук: знайдено %d пристроїв", len(devices))
 
             self.devices_found.emit(devices)
+
+        except asyncio.CancelledError:
+            logger.info("Пошук скасовано")
 
         except Exception as error:
             logger.exception("Помилка пошуку пристроїв")
