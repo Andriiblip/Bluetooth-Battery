@@ -39,6 +39,7 @@ from qfluentwidgets import (
     setTheme,
     setThemeColor,
 )
+from qfluentwidgets.components.dialog_box.mask_dialog_base import MaskDialogBase
 
 from app_theme import DEFAULT_TRANSPARENCY, THEME_ACCENTS, THEMES, battery_fill
 from desktop_widget import DesktopWidget
@@ -51,6 +52,8 @@ from tray_icon import (
     taskbar_is_light,
 )
 from tray_popup import TrayPopup, popup_position
+from updates import RELEASE_PAGE
+from whats_new import WhatsNewDialog, mark_seen, was_updated
 from window_place import choose_place, default_place, screen_for
 
 from page_devices import (
@@ -79,8 +82,8 @@ DWMWA_SYSTEMBACKDROP_TYPE = 38
 # Коли після запуску закріпити значок трею біля годинника
 TRAY_PIN_DELAYS_MS = (500, 2000, 5000)
 
-# Windows 10: коли після відкриття вікна показати підказку про значок (мс)
-TRAY_HINT_DELAY_MS = 1000
+# Коли після відкриття вікна показати «Що нового» або підказку про значок (мс)
+START_DIALOG_DELAY_MS = 1000
 WINDOWS_TASKBAR_URL = "ms-settings:taskbar"
 
 # Через скільки після переміщення чи зміни розміру запам'ятати місце вікна (мс)
@@ -159,6 +162,9 @@ class BluetoothMonitor(
             "BluetoothDeviceMonitor",
             "BluetoothDeviceMonitor"
         )
+
+        # Перевіряємо до інших записів у налаштування (див. was_updated)
+        self.whats_new_pending = was_updated(self.settings)
 
         # Тема "Неон" прибрана: збережену стару тему міняємо на темну
         if self.settings.value("theme", DEFAULT_THEME) not in THEME_KEYS:
@@ -779,14 +785,42 @@ class BluetoothMonitor(
         self.raise_()
         self.activateWindow()
 
-        QTimer.singleShot(TRAY_HINT_DELAY_MS, self.show_tray_hint)
+        QTimer.singleShot(START_DIALOG_DELAY_MS, self.show_start_dialog)
+
+    def show_start_dialog(self):
+        """Показує не більше одного вікна: підказка зачекає до наступного разу."""
+
+        dialogs = self.findChildren(MaskDialogBase)
+
+        if not self.isVisible() or any(box.isVisible() for box in dialogs):
+            return
+
+        if self.whats_new_pending:
+            self.show_whats_new()
+        else:
+            self.show_tray_hint()
+
+    def show_whats_new(self):
+
+        self.whats_new_pending = False
+        mark_seen(self.settings)
+
+        colors = self.theme_colors()
+        box = WhatsNewDialog(colors, self)
+        style_dialog(box, colors)
+
+        # Лише сама кнопка: Esc теж закриває вікно, але без сайту
+        box.cancelButton.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl(RELEASE_PAGE))
+        )
+        box.finished.connect(box.deleteLater)
+        box.open()
 
     def show_tray_hint(self):
         """Windows 10: один раз пояснює, як закріпити значок біля годинника."""
 
         if (
-            not self.isVisible()
-            or self.settings.value("tray_hint_shown", False, type=bool)
+            self.settings.value("tray_hint_shown", False, type=bool)
             or not needs_manual_pin()
         ):
             return
