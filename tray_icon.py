@@ -3,7 +3,6 @@
 
 import ctypes
 import logging
-import sys
 import winreg
 
 from PySide6.QtCore import QRectF, Qt
@@ -24,14 +23,12 @@ from device_icons import (
     SMALL_GLYPHS,
     device_pixmap,
 )
+from windows_version import is_windows_11
 
 logger = logging.getLogger(__name__)
 
 # Тут Windows 11 зберігає, які значки показувати біля годинника
 TRAY_SETTINGS_KEY = r"Control Panel\NotifyIconSettings"
-
-# Перша збірка Windows 11
-WINDOWS_11_BUILD = 22000
 
 # Шрифти за пріоритетом: перший знайдений у системі буде використаний
 TRAY_FONT_FAMILIES = ["Segoe UI Variable Display", "Segoe UI", "Arial"]
@@ -257,7 +254,7 @@ def keep_icon_near_clock():
 def needs_manual_pin():
     """Чи має користувач сам закріпити значок біля годинника (Windows 10)."""
 
-    if sys.getwindowsversion().build >= WINDOWS_11_BUILD:
+    if is_windows_11():
         return False
 
     # Користувач міг увімкнути показ усіх значків: тоді закріплювати нічого

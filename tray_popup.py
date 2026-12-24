@@ -19,7 +19,7 @@ from qfluentwidgets import FluentIcon, SmoothScrollArea
 
 from app_theme import battery_color
 from device_icons import device_pixmap
-from widgets import BatteryRow, ElidedLabel
+from widgets import BatteryRow, ElidedLabel, NoticeMark
 
 POPUP_WIDTH = 340
 POPUP_RADIUS = 12
@@ -163,6 +163,8 @@ class TrayPopup(QWidget):
         cursor=None,
         updated_text="",
         update_failed=False,
+        settings_tip="Налаштування",
+        new_version=False,
     ):
         """Будує вміст і показує віконце біля курсора.
 
@@ -171,6 +173,8 @@ class TrayPopup(QWidget):
         theme: ключ теми ("dark", "light", "copper") — для кольорів заряду.
         updated_text: напис угорі, наприклад «Оновлено о 12:31».
         update_failed: останнє оновлення не вдалося: напис виділяємо, заряд сірий.
+        settings_tip: підказка шестерні.
+        new_version: вийшла нова версія, на шестерні стоїть знак оклику.
         """
 
         dpr = self.devicePixelRatioF()
@@ -198,7 +202,8 @@ class TrayPopup(QWidget):
         header.addWidget(updated, 1)
 
         settings_button = QToolButton()
-        settings_button.setToolTip("Налаштування")
+        settings_button.setToolTip(settings_tip)
+        settings_button.setAccessibleName(settings_tip)
         settings_button.setFixedSize(32, 32)
         # Той самий значок, що й у кнопки «Налаштування» у вікні програми
         settings_button.setIcon(
@@ -216,6 +221,11 @@ class TrayPopup(QWidget):
         """)
         settings_button.clicked.connect(self._on_settings)
         header.addWidget(settings_button)
+
+        if new_version:
+            mark = NoticeMark(16, True, settings_button)
+            mark.set_colors(colors["notice"], colors["popup"])
+            mark.move(16, 0)
 
         self.card_layout.addLayout(header)
 

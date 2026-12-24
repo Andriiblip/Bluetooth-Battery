@@ -80,6 +80,56 @@ class ElidedLabel(QLabel):
         )
 
 
+class NoticeMark(QWidget):
+    """Кружок зі знаком оклику: є нова версія програми."""
+
+    def __init__(self, size, ring=False, parent=None):
+        """ring: обідок кольору фону, щоб відділити кружок від значка під ним."""
+
+        super().__init__(parent)
+
+        self.setFixedSize(size, size)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+        self._ring = ring
+        self._circle = QColor()
+        self._background = QColor()
+
+    def set_colors(self, circle, background):
+        self._circle = QColor(circle)
+        self._background = QColor(background)
+        self.update()
+
+    def paintEvent(self, event):
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+
+        rect = QRectF(self.rect())
+
+        if self._ring:
+            painter.setBrush(self._background)
+            painter.drawEllipse(rect)
+            rect.adjust(1, 1, -1, -1)
+
+        painter.setBrush(self._circle)
+        painter.drawEllipse(rect)
+
+        # Знак малюємо фігурами: шрифт у такому розмірі розмитий
+        center = rect.center().x()
+        unit = rect.height() / 14
+
+        painter.setBrush(self._background)
+        painter.drawRoundedRect(
+            QRectF(center - unit, rect.top() + 3 * unit, 2 * unit, 5 * unit),
+            unit, unit
+        )
+        painter.drawEllipse(
+            QRectF(center - unit, rect.top() + 9 * unit, 2 * unit, 2 * unit)
+        )
+
+
 class BatteryRow(QWidget):
     """Рядок пристрою, що сам виглядає як батарея.
 

@@ -1,5 +1,4 @@
 import os
-import sys
 import ctypes
 
 from datetime import datetime
@@ -55,12 +54,15 @@ from tray_popup import TrayPopup, popup_position
 from updates import RELEASE_PAGE
 from whats_new import WhatsNewDialog, mark_seen, was_updated
 from window_place import choose_place, default_place, screen_for
+from windows_version import is_windows_11
 
 from page_devices import (
     DevicesPageMixin,
     POLL_INTERVAL_MS,
     device_count_text,
+    settings_tooltip,
     style_dialog,
+    style_notice_button,
     update_muted_colors,
 )
 from page_search import SearchPageMixin
@@ -91,15 +93,6 @@ SAVE_PLACE_DELAY_MS = 500
 
 # Стан фону вікна Windows: прозорий без розмиття
 ACCENT_ENABLE_TRANSPARENTGRADIENT = 2
-
-
-def glass_supported():
-    """Чи вміє система напівпрозоре розмите скло (Windows 10 1803 і новіші)."""
-
-    return (
-        sys.platform == "win32"
-        and sys.getwindowsversion().build >= 17134
-    )
 
 
 class BluetoothMonitor(
@@ -243,6 +236,9 @@ class BluetoothMonitor(
         # Перше оновлення
         self.refresh_windows_devices()
 
+        # Чи вийшла нова версія програми
+        self.update_checker.start_background()
+
     def init_interfaces(self):
 
         # Сторінки прозорі: під ними видно фон вікна (Mica)
@@ -370,8 +366,8 @@ class BluetoothMonitor(
         """Напівпрозоре скло вікна: розмиті шпалери під тоном теми.
 
         Щільність тону залежить від прозорості з налаштувань. Прозорим стає
-        лише фон: текст і кнопки лишаються видимими. Де скло недоступне
-        (не Windows або Windows старіша за 10), фон суцільний.
+        лише фон: текст і кнопки лишаються видимими. У Windows 10 прозорість
+        вимкнена, фон завжди суцільний.
         """
 
         tint = QColor(self.theme_colors()["background"])
@@ -382,7 +378,7 @@ class BluetoothMonitor(
         if self.isMicaEffectEnabled():
             self.setMicaEffectEnabled(False)
 
-        if not glass_supported():
+        if not is_windows_11():
             self.setCustomBackgroundColor(tint, tint)
             return
 
@@ -473,9 +469,12 @@ class BluetoothMonitor(
         # Елементи сторінки «Пристрої», що малюються самі
         self.empty_row.set_state(None, self.theme_key())
         self.disconnected_toggle.set_color(c["secondary"])
+        style_notice_button(self.new_version_button, c)
+        self.new_version_mark.set_colors(c["notice"], c["background"])
         self.show_update_status()
 
     def show_settings_page(self):
+        self.arrange_settings_page()
         self.show_window()
         self.switchTo(self.settings_page)
 
@@ -532,6 +531,8 @@ class BluetoothMonitor(
             self.theme_key(),
             updated_text=self.update_status_text(),
             update_failed=bool(self.last_error),
+            settings_tip=settings_tooltip(self.new_version),
+            new_version=bool(self.new_version),
         )
 
     def widget_enabled(self):
@@ -687,6 +688,9 @@ class BluetoothMonitor(
         # починається від самого лівого краю вікна, як у Windows 11
         self.titleBar.move(0, 0)
         self.titleBar.resize(self.width(), self.titleBar.height())
+
+        if self.new_version:
+            self.show_update_notice()
 
         self.schedule_save_place()
 

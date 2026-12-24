@@ -30,6 +30,7 @@ from qfluentwidgets import (
     RoundMenu,
     TitleLabel,
     TransparentToolButton,
+    setCustomStyleSheet,
 )
 from qfluentwidgets.common.font import getFont
 from winotify import Notification, audio
@@ -39,7 +40,7 @@ from bt_pairing import PairingThread, is_bluetooth_address
 from device_icons import DEFAULT_KIND, detect_device_type, device_pixmap
 from threads import start_thread
 from tray_icon import make_tray_icon, taskbar_is_light
-from widgets import BatteryRow, ElidedLabel, WindowsMonitorThread
+from widgets import BatteryRow, ElidedLabel, NoticeMark, WindowsMonitorThread
 
 # Як часто опитувати Windows про пристрої (мілісекунди).
 # Більше число дає менше навантаження у фоні, але повільніше оновлення заряду.
@@ -68,6 +69,9 @@ TRAY_NAME_LENGTH = 80
 
 # Найбільша ширина вмісту сторінки: у широкому вікні він стоїть посередині
 CONTENT_WIDTH = 720
+
+# З якої ширини вікна в заголовку вміщується кнопка «Оновити до …»
+NEW_VERSION_BUTTON_MIN_WIDTH = 660
 
 
 def make_scroll_page(page, max_width):
@@ -184,6 +188,42 @@ def section_label(text):
     label = muted(CaptionLabel(text))
     label.setFont(getFont(13, QFont.Weight.DemiBold))
     return label
+
+
+def style_notice_button(button, colors):
+    """Кнопка про нову версію: такого ж кольору, як знак на шестерні."""
+
+    hover = QColor(colors["notice"]).darker(110).name()
+
+    qss = f"""
+        PushButton {{
+            color: {colors['background']};
+            background-color: {colors['notice']};
+            border: none;
+            border-radius: 6px;
+            padding: 0 12px;
+        }}
+        PushButton:hover, PushButton:pressed {{
+            color: {colors['background']};
+            background-color: {hover};
+            border: none;
+        }}
+        PushButton:disabled {{
+            color: {colors['secondary']};
+            background-color: {colors['card']};
+            border: 1px solid {colors['border']};
+        }}
+    """
+    setCustomStyleSheet(button, qss, qss)
+
+
+def settings_tooltip(new_version):
+    """Підказка шестерні у вікні й у віконці трею."""
+
+    if new_version:
+        return f"Налаштування. Доступна версія {new_version}"
+
+    return "Налаштування"
 
 
 def style_dialog(dialog, colors):
@@ -362,11 +402,19 @@ class DevicesPageMixin:
         self.settings_button = TransparentToolButton(FluentIcon.SETTING)
         self.settings_button.setFixedSize(32, 32)
         self.settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.settings_button.setToolTip("Налаштування")
-        self.settings_button.setAccessibleName("Налаштування")
-        self.settings_button.clicked.connect(
-            lambda: self.switchTo(self.settings_page)
-        )
+        self.settings_button.clicked.connect(self.open_settings_page)
+
+        # Нова версія: кнопка з текстом, а у вузькому вікні, де вона
+        # не вміщується, — знак на шестерні (див. show_update_notice)
+        self.new_version_button = PushButton()
+        self.new_version_button.setFixedHeight(32)
+        self.new_version_button.setFont(getFont(13, QFont.Weight.DemiBold))
+        self.new_version_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.new_version_button.clicked.connect(self.open_settings_page)
+
+        self.new_version_mark = NoticeMark(16, True, self.settings_button)
+        self.new_version_mark.move(16, 0)
+        self.show_update_notice()
 
         # Пошук і підключення нових пристроїв (сторінка «Додати пристрій»)
         self.add_device_button = self.make_add_button()
@@ -374,7 +422,10 @@ class DevicesPageMixin:
         layout.addLayout(top_bar(
             "Пристрої",
             self.windows_status,
-            (self.refresh_button, self.settings_button, self.add_device_button)
+            (
+                self.refresh_button, self.new_version_button,
+                self.settings_button, self.add_device_button
+            )
         ))
 
         layout.addWidget(self.make_error_band())
@@ -1163,6 +1214,20 @@ class DevicesPageMixin:
         self.error_label.set_color(colors["text"])
         self.error_band.setToolTip(self.last_error)
         self.error_band.setVisible(bool(self.last_error))
+
+    def show_update_notice(self):
+        """Показує на сторінці «Пристрої», що вийшла нова версія."""
+
+        found = bool(self.new_version)
+        wide = self.width() >= NEW_VERSION_BUTTON_MIN_WIDTH
+        tooltip = settings_tooltip(self.new_version)
+
+        self.new_version_button.setText(f"Оновити до {self.new_version}")
+        self.new_version_button.setVisible(found and wide)
+        self.new_version_mark.setVisible(found and not wide)
+
+        self.settings_button.setToolTip(tooltip)
+        self.settings_button.setAccessibleName(tooltip)
 
     def show_test_toast(self, title, message):
 

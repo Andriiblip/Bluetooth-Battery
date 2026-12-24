@@ -10,7 +10,7 @@ import logging
 import os
 import re
 
-from PySide6.QtCore import QObject, QThread, QUrl, Signal
+from PySide6.QtCore import QObject, QThread, QTimer, QUrl, Signal
 from PySide6.QtNetwork import (
     QNetworkAccessManager,
     QNetworkReply,
@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 # Версія програми. Перед новим випуском збільшити тут і створити на GitHub
 # Release з таким самим тегом, наприклад v1.1.0, і zip-архівом програми
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 
 GITHUB_REPO = "Andriiblip/Bluetooth-Battery"
 LATEST_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
@@ -35,6 +35,12 @@ RELEASE_PAGE = f"https://github.com/{GITHUB_REPO}/releases/latest"
 DOWNLOAD_PREFIX = f"https://github.com/{GITHUB_REPO}/releases/download/"
 
 TIMEOUT_MS = 10_000
+
+# Коли перевіряти у фоні (мс): після запуску, далі раз на добу,
+# а після невдачі (наприклад, немає інтернету) — за годину
+FIRST_CHECK_MS = 15_000
+NEXT_CHECK_MS = 24 * 60 * 60 * 1000
+RETRY_CHECK_MS = 60 * 60 * 1000
 
 
 def parse_version(text):
@@ -108,10 +114,26 @@ class UpdateChecker(QObject):
         # Архів знайденої новішої версії (див. find_archive)
         self.archive = None
 
-    def check(self):
+        # Фонова перевірка: про помилку користувачу не повідомляємо
+        self.quiet = False
+
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(lambda: self.check(quiet=True))
+
+    def start_background(self):
+        self._timer.start(FIRST_CHECK_MS)
+
+    def check(self, quiet=False):
 
         if self._reply is not None:
+            # Користувач натиснув кнопку під час фонової перевірки:
+            # тепер її результат треба показати
+            if not quiet:
+                self.quiet = False
             return
+
+        self.quiet = quiet
 
         request = QNetworkRequest(QUrl(LATEST_URL))
         request.setRawHeader(b"Accept", b"application/vnd.github+json")
@@ -136,15 +158,17 @@ class UpdateChecker(QObject):
 
     def handle_response(self, status, body, error=""):
 
+        self._timer.start(NEXT_CHECK_MS)
+
         if status is None:
             logger.warning("Перевірка оновлень: %s", error)
-            self.failed.emit("Немає зв'язку з GitHub")
+            self._fail("Немає зв'язку з GitHub")
             return
 
         # Випусків ще немає, або репозиторій закритий
         if status == 404:
             logger.info("Перевірка оновлень: випусків не знайдено")
-            self.failed.emit("Випусків на GitHub не знайдено")
+            self._fail("Випусків на GitHub не знайдено")
             return
 
         try:
@@ -158,17 +182,25 @@ class UpdateChecker(QObject):
             if latest is None:
                 raise ValueError(f"незрозумілий тег {tag!r}")
 
-            self.archive = find_archive(release)
+            newer = latest > parse_version(APP_VERSION)
+            self.archive = find_archive(release) if newer else None
 
         except (ValueError, KeyError, TypeError, AttributeError) as problem:
             logger.warning("Перевірка оновлень: HTTP %s, %s", status, problem)
-            self.failed.emit("Помилка GitHub, спробуйте пізніше")
+            self._fail("Помилка GitHub, спробуйте пізніше")
             return
 
-        if latest > parse_version(APP_VERSION):
+        if newer:
             self.available.emit(tag.strip().lstrip("vV"))
         else:
             self.up_to_date.emit()
+
+    def _fail(self, text):
+
+        self._timer.start(RETRY_CHECK_MS)
+
+        if not self.quiet:
+            self.failed.emit(text)
 
 
 class UpdateDownloader(QObject):

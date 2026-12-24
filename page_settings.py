@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QVBoxLayout,
+    QWidget,
 )
 
 from qfluentwidgets import (
@@ -43,6 +44,7 @@ from page_devices import (
     make_scroll_page,
     muted,
     section_label,
+    style_notice_button,
     top_bar,
 )
 from page_search import style_disabled
@@ -53,6 +55,8 @@ from updates import (
     UpdateChecker,
     UpdateDownloader,
 )
+from widgets import NoticeMark
+from windows_version import is_windows_11
 
 # Назва теми в налаштуваннях -> ключ у THEMES
 THEME_KEYS = {
@@ -63,6 +67,8 @@ THEME_KEYS = {
 DEFAULT_THEME = "Темна"
 
 SETTING_ROW_HEIGHT = 60
+
+UPDATE_HINT = "Нові версії виходять на GitHub"
 
 
 class ThemeSwatch(QAbstractButton):
@@ -152,18 +158,19 @@ class SettingRow(QFrame):
         self.setFixedHeight(height)
 
         self._icon = icon
-        self._icon_widget = IconWidget(icon)
-        self._icon_widget.setFixedSize(20, 20)
+        self.icon_widget = IconWidget(icon)
+        self.icon_widget.setFixedSize(20, 20)
 
         self.row = QHBoxLayout(self)
         self.row.setContentsMargins(16, 0, 16, 0)
         self.row.setSpacing(14)
-        self.row.addWidget(self._icon_widget)
+        self.row.addWidget(self.icon_widget)
 
         text = QVBoxLayout()
         text.setSpacing(1)
         text.addStretch()
-        text.addWidget(BodyLabel(title))
+        self.title_label = BodyLabel(title)
+        text.addWidget(self.title_label)
 
         if hint:
             self.hint_label = muted(CaptionLabel(hint))
@@ -175,7 +182,7 @@ class SettingRow(QFrame):
         self.row.addStretch(1)
 
     def set_colors(self, colors):
-        self._icon_widget.setIcon(
+        self.icon_widget.setIcon(
             self._icon.icon(color=QColor(colors["secondary"]))
         )
 
@@ -195,7 +202,7 @@ class ThemedSliderHandle(SliderHandle):
         painter.drawEllipse(self.rect().adjusted(1, 1, -1, -1))
 
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(c["accent"]))
+        painter.setBrush(QColor(c["accent" if self.isEnabled() else "secondary"]))
         # Центр рахуємо дробовим: цілочисельний зсунутий на піксель угору й ліворуч
         painter.drawEllipse(
             QRectF(self.rect()).center(), self.radius, self.radius
@@ -259,9 +266,15 @@ def settings_group(title, rows):
 class SettingsPageMixin:
     """Усе, що стосується сторінки "Налаштування"."""
 
+    # Номер знайденої новішої версії (або порожньо)
+    new_version = ""
+
     def init_settings_page(self):
 
-        _scroll, layout = make_scroll_page(self.settings_page, CONTENT_WIDTH)
+        self.settings_scroll, layout = make_scroll_page(
+            self.settings_page, CONTENT_WIDTH
+        )
+        self.settings_layout = layout
         layout.setSpacing(18)
 
         self.back_button = TransparentToolButton(FluentIcon.LEFT_ARROW)
@@ -287,7 +300,15 @@ class SettingsPageMixin:
             "Оформлення", [theme_row, transparency_row]
         ))
         layout.addLayout(settings_group("Віджет", [widget_row]))
-        layout.addLayout(settings_group("Оновлення", [update_row]))
+
+        # Окремим віджетом, бо група змінює місце (див. arrange_settings_page)
+        self.update_group = QWidget()
+        group = settings_group("Оновлення", [update_row])
+        group.setContentsMargins(0, 0, 0, 0)
+        self.update_group.setLayout(group)
+        layout.addWidget(self.update_group)
+        self.update_group_index = layout.indexOf(self.update_group)
+
         layout.addLayout(settings_group("Запуск", [startup_row]))
 
         # Рядки, яким задаємо кольори теми
@@ -297,6 +318,27 @@ class SettingsPageMixin:
         ]
 
         layout.addStretch()
+
+    def arrange_settings_page(self):
+        """Коли є нова версія, ставить групу «Оновлення» першою.
+
+        Поки сторінка відкрита, нічого не рухаємо під курсором.
+        """
+
+        if self.settings_page.isVisible():
+            return
+
+        # 0 — заголовок сторінки
+        index = 1 if self.new_version else self.update_group_index
+        self.settings_layout.removeWidget(self.update_group)
+        self.settings_layout.insertWidget(index, self.update_group)
+
+        if self.new_version:
+            self.settings_scroll.verticalScrollBar().setValue(0)
+
+    def open_settings_page(self):
+        self.arrange_settings_page()
+        self.switchTo(self.settings_page)
 
     def make_notify_row(self):
         """Пороги сповіщень про низький заряд: чотири кнопки-перемикачі."""
@@ -372,12 +414,18 @@ class SettingsPageMixin:
         row = SettingRow(
             FluentIcon.UPDATE,
             f"Версія {APP_VERSION}",
-            "Нові версії виходять на GitHub"
+            UPDATE_HINT
         )
+        self.update_row = row
         self.update_hint = row.hint_label
 
-        # Номер знайденої новішої версії (або порожньо)
-        self.new_version = ""
+        # Стоїть замість значка рядка, коли є нова версія
+        self.update_mark = NoticeMark(20)
+        self.update_mark.hide()
+        row.row.insertWidget(0, self.update_mark)
+
+        # Триває завантаження: результати фонової перевірки чекають
+        self.updating = False
 
         self.update_button = PushButton("Перевірити оновлення")
         self.update_button.setFixedHeight(32)
@@ -387,9 +435,7 @@ class SettingsPageMixin:
 
         self.update_checker = UpdateChecker(self)
         self.update_checker.available.connect(self.on_update_available)
-        self.update_checker.up_to_date.connect(
-            lambda: self.finish_update_check("У вас найновіша версія")
-        )
+        self.update_checker.up_to_date.connect(self.on_up_to_date)
         self.update_checker.failed.connect(self.finish_update_check)
 
         self.update_downloader = UpdateDownloader(self)
@@ -400,7 +446,7 @@ class SettingsPageMixin:
             lambda: self.update_hint.setText("Розпаковуємо…")
         )
         self.update_downloader.ready.connect(self.install_update)
-        self.update_downloader.failed.connect(self.finish_update_check)
+        self.update_downloader.failed.connect(self.on_download_failed)
 
         return row
 
@@ -408,6 +454,7 @@ class SettingsPageMixin:
         """Перевіряє оновлення, а коли нову версію знайдено — встановлює її."""
 
         if self.new_version and self.can_self_update():
+            self.updating = True
             self.update_button.setEnabled(False)
             self.update_hint.setText("Завантажуємо…")
             self.update_downloader.start(self.update_checker.archive)
@@ -422,11 +469,56 @@ class SettingsPageMixin:
         self.update_checker.check()
 
     def on_update_available(self, version):
-        self.new_version = version
+
+        if self.updating:
+            return
+
+        self.set_new_version(version)
         self.update_button.setText(
             "Оновити" if self.can_self_update() else "Відкрити на GitHub"
         )
-        self.finish_update_check(f"Доступна версія {version}")
+
+        # Фонова перевірка не стирає текст помилки, яку ще не прочитали
+        if not self.update_checker.quiet or self.update_hint.text() == UPDATE_HINT:
+            self.finish_update_check(f"Зараз встановлено {APP_VERSION}")
+
+    def on_up_to_date(self):
+
+        if self.updating:
+            return
+
+        # Новіший випуск могли прибрати з GitHub
+        had_version = bool(self.new_version)
+
+        if had_version:
+            self.set_new_version("")
+            self.update_button.setText("Перевірити оновлення")
+
+        if had_version or not self.update_checker.quiet:
+            self.finish_update_check("У вас найновіша версія")
+
+    def on_download_failed(self, text):
+        self.updating = False
+        self.finish_update_check(text)
+
+    def set_new_version(self, version):
+        """Показує або прибирає всі позначки про нову версію."""
+
+        self.new_version = version
+        self.update_row.title_label.setText(
+            f"Доступна версія {version}" if version else f"Версія {APP_VERSION}"
+        )
+        self.update_mark.setVisible(bool(version))
+        self.update_row.icon_widget.setVisible(not version)
+        self.style_update_button()
+        self.show_update_notice()
+
+    def style_update_button(self):
+
+        if self.new_version:
+            style_notice_button(self.update_button, self.theme_colors())
+        else:
+            style_disabled(self.update_button, self.theme_colors())
 
     def can_self_update(self):
         """Інакше (запуск із коду, немає архіву чи прав) — лише через GitHub."""
@@ -443,7 +535,7 @@ class SettingsPageMixin:
         try:
             start_install(folder)
         except UpdateError as error:
-            self.finish_update_check(str(error))
+            self.on_download_failed(str(error))
             return
 
         self.update_hint.setText("Перезапускаємо…")
@@ -503,17 +595,23 @@ class SettingsPageMixin:
 
     def make_transparency_row(self):
 
+        # У Windows 10 фон суцільний (див. apply_glass), тож повзунок вимкнено.
+        # Збережене значення не чіпаємо: воно діятиме після переходу на Windows 11
+        available = is_windows_11()
+
         row = SettingRow(
             FluentIcon.TRANSPARENT,
             "Прозорість вікна",
-            "Картки лишаються непрозорими"
+            "Картки лишаються непрозорими" if available
+            else "Доступна лише у Windows 11"
         )
 
-        value = self.transparency()
+        value = self.transparency() if available else 0
 
         self.transparency_slider = ThemedSlider(self.theme_colors())
         self.transparency_slider.setRange(0, 100)
         self.transparency_slider.setValue(value)
+        self.transparency_slider.setEnabled(available)
         # У вузькому вікні повзунок стискається, щоб число не обрізалося
         self.transparency_slider.setMinimumWidth(100)
         self.transparency_slider.setMaximumWidth(200)
@@ -545,7 +643,8 @@ class SettingsPageMixin:
         c = self.theme_colors()
 
         self.transparency_slider.set_colors(c)
-        style_disabled(self.update_button, c)
+        self.style_update_button()
+        self.update_mark.set_colors(c["notice"], c["card"])
 
         for row in self.setting_rows:
             row.set_colors(c)
@@ -554,7 +653,8 @@ class SettingsPageMixin:
             swatch.set_colors(c)
 
         self.transparency_value.setStyleSheet(
-            f"color: {c['text']}; font-size: 14px; font-weight: 600;"
+            f"color: {c['text' if is_windows_11() else 'secondary']}; "
+            "font-size: 14px; font-weight: 600;"
         )
 
     def is_startup_enabled(self):
