@@ -21,7 +21,6 @@ from qfluentwidgets import (
     CaptionLabel,
     Action,
     FluentIcon,
-    IconWidget,
     InfoBar,
     InfoBarPosition,
     MessageBox,
@@ -29,7 +28,6 @@ from qfluentwidgets import (
     PushButton,
     SmoothScrollArea,
     RoundMenu,
-    StrongBodyLabel,
     TitleLabel,
     TransparentToolButton,
 )
@@ -72,7 +70,7 @@ TRAY_NAME_LENGTH = 80
 CONTENT_WIDTH = 720
 
 
-def make_scroll_page(page, max_width=None):
+def make_scroll_page(page, max_width):
     """Прозора прокручувана сторінка. Повертає (область, вертикальний layout).
 
     max_width: найбільша ширина вмісту, ширше вікно центрує його.
@@ -95,19 +93,15 @@ def make_scroll_page(page, max_width=None):
     scroll.viewport().setObjectName("pageViewport")
     scroll.viewport().setStyleSheet("#pageViewport { background: transparent; }")
 
-    if max_width is None:
-        layout = QVBoxLayout(content)
-    else:
-        column = QWidget()
-        column.setMaximumWidth(max_width)
+    column = QWidget()
+    column.setMaximumWidth(max_width)
 
-        center = QHBoxLayout(content)
-        center.setContentsMargins(20, 4, 20, 20)
-        center.addWidget(column)
+    center = QHBoxLayout(content)
+    center.setContentsMargins(20, 4, 20, 20)
+    center.addWidget(column)
 
-        layout = QVBoxLayout(column)
-        layout.setContentsMargins(0, 0, 0, 0)
-
+    layout = QVBoxLayout(column)
+    layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(16)
 
     scroll.setWidget(content)
@@ -337,9 +331,7 @@ class DevicesPageMixin:
 
     def init_dashboard(self):
 
-        self.dashboard_scroll, layout = make_scroll_page(
-            self.dashboard, CONTENT_WIDTH
-        )
+        _scroll, layout = make_scroll_page(self.dashboard, CONTENT_WIDTH)
         layout.setSpacing(8)
 
         # Час останнього оновлення біля заголовка
@@ -617,10 +609,12 @@ class DevicesPageMixin:
         if self.refresh_icon_timer.isActive():
             QTimer.singleShot(REFRESH_SPIN_MS, self.stop_refresh_animation)
 
-    def update_device_tray_icon(self, key, name, battery, light_taskbar, stale):
+    def update_device_tray_icon(
+        self, key, name, kind, battery, light_taskbar, stale
+    ):
 
         # Іконка одразу в кількох розмірах: Windows візьме потрібний під свій DPI
-        icon = make_tray_icon(battery, light_taskbar, stale)
+        icon = make_tray_icon(battery, light_taskbar, stale, kind)
 
         if key not in self.device_tray_icons:
             self.device_tray_icons[key] = QSystemTrayIcon(self)
@@ -770,7 +764,10 @@ class DevicesPageMixin:
         # Пристрої, додані кнопкою «Додати» на сторінці «Додати пристрій».
         # Підключені вже є в списку від Windows; решту показуємо
         # як не підключені, щоб вони не зникали зі сторінки
-        connected = {address_key(key) for key in found_devices}
+        connected = {
+            address_key(key): device for key, device in found_devices.items()
+        }
+        self.remember_kinds(connected)
 
         for saved in self.saved_device_list():
 
@@ -782,6 +779,7 @@ class DevicesPageMixin:
             found_devices[address.upper()] = {
                 "name": saved.get("name") or "Невідомий пристрій",
                 "address": address.upper(),
+                "kind": saved.get("kind"),
                 "status": "Disconnected",
                 "connection_type": "Bluetooth",
                 "battery": None
@@ -835,8 +833,12 @@ class DevicesPageMixin:
                 self.check_battery_notifications(battery, name, key)
 
             # Нічого не змінилося: віджети не чіпаємо
+            device_kind, device_type = detect_device_type(
+                name, device.get("kind")
+            )
+
             state = (
-                name, connected, address, connection_type,
+                name, device_kind, connected, address, connection_type,
                 battery, theme_key, stale,
             )
 
@@ -849,7 +851,6 @@ class DevicesPageMixin:
             widgets["name"].setText(name)
             widgets["name"].set_color(tc["text"])
 
-            device_kind, device_type = detect_device_type(name)
             self.set_device_icon(
                 widgets["type_icon"], device_kind,
                 "text" if connected else "secondary"
@@ -913,9 +914,11 @@ class DevicesPageMixin:
 
             battery = int(battery)
 
-            # Значок перемальовуємо лише коли змінився заряд, назва,
+            kind, _label = detect_device_type(name, device.get("kind"))
+
+            # Значок перемальовуємо лише коли змінився заряд, назва, тип,
             # тема панелі задач або дані застаріли
-            tray_key = (name, battery, light_taskbar, stale)
+            tray_key = (name, kind, battery, light_taskbar, stale)
 
             if (
                 self.tray_state.get(key) == tray_key
@@ -928,6 +931,7 @@ class DevicesPageMixin:
             self.update_device_tray_icon(
                 key,
                 name,
+                kind,
                 battery,
                 light_taskbar,
                 stale
@@ -946,6 +950,26 @@ class DevicesPageMixin:
 
         # Немає жодного значка пристрою: показуємо значок програми
         self.update_app_tray(light_taskbar)
+
+        self.update_desktop_widget()
+
+    def remember_kinds(self, connected):
+        """Зберігає тип доданих пристроїв, щоб знати його й після відключення."""
+
+        saved_devices = self.saved_device_list()
+        changed = False
+
+        for saved in saved_devices:
+
+            device = connected.get(address_key(saved["address"]))
+            kind = device.get("kind") if device else None
+
+            if kind and saved.get("kind") != kind:
+                saved["kind"] = kind
+                changed = True
+
+        if changed:
+            self.settings.setValue("saved_devices", saved_devices)
 
     def saved_device_list(self):
         """Пристрої, додані на сторінці «Додати пристрій»: [{"name", "address"}, ...]."""
@@ -1162,9 +1186,6 @@ class DevicesPageMixin:
             (10, self.notify_buttons[10], "Критичний заряд"),
             (5, self.notify_buttons[5], "Майже розряджено"),
         ]
-
-        if not hasattr(self, "notified_thresholds"):
-            self.notified_thresholds = set()
 
         # Пороги, які заряд щойно перетнув і про які ще не повідомляли
         crossed = []

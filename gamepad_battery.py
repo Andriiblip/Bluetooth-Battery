@@ -36,13 +36,10 @@ READ_TIMEOUT = 0.4
 
 
 def decode_battery(byte2):
-    """(відсоток, заряджається) з байта 2 звіту стану."""
+    """Відсоток заряду з байта 2 звіту стану або None."""
 
-    raw = byte2 >> 4
-    charging = bool(raw & 0x1)
-    percent = LEVEL_PERCENT.get(raw & 0xE)
-
-    return percent, charging
+    # Наймолодший біт означає заряджання, на рівень він не впливає
+    return LEVEL_PERCENT.get((byte2 >> 4) & 0xE)
 
 
 def is_switch_controller_name(name):
@@ -82,8 +79,7 @@ def _request_state(device):
 def read_switch_batteries():
     """Заряд усіх підключених геймпадів Nintendo.
 
-    Повертає список {"product": назва HID, "serial": серійний номер,
-    "battery": відсоток, "charging": bool}.
+    Повертає список {"serial": серійний номер, "battery": відсоток}.
     """
 
     if hid is None:
@@ -123,16 +119,14 @@ def read_switch_batteries():
             if report is None:
                 continue
 
-            percent, charging = decode_battery(report[2])
+            percent = decode_battery(report[2])
 
             if percent is None:
                 continue
 
             results.append({
-                "product": entry.get("product_string") or "",
                 "serial": entry.get("serial_number") or "",
                 "battery": percent,
-                "charging": charging,
             })
 
         except Exception:

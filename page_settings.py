@@ -1,5 +1,5 @@
 # Сторінка "Налаштування": пороги сповіщень, тема оформлення,
-# прозорість вікна, перевірка оновлень і автозапуск разом із Windows.
+# прозорість вікна, віджет, перевірка оновлень і автозапуск разом із Windows.
 #
 # SettingsPageMixin підмішується в BluetoothMonitor (window.py).
 
@@ -261,9 +261,7 @@ class SettingsPageMixin:
 
     def init_settings_page(self):
 
-        self.settings_scroll, layout = make_scroll_page(
-            self.settings_page, CONTENT_WIDTH
-        )
+        _scroll, layout = make_scroll_page(self.settings_page, CONTENT_WIDTH)
         layout.setSpacing(18)
 
         self.back_button = TransparentToolButton(FluentIcon.LEFT_ARROW)
@@ -280,6 +278,7 @@ class SettingsPageMixin:
         notify_row = self.make_notify_row()
         theme_row = self.make_theme_row()
         transparency_row = self.make_transparency_row()
+        widget_row = self.make_widget_row()
         update_row = self.make_update_row()
         startup_row = self.make_startup_row()
 
@@ -287,12 +286,14 @@ class SettingsPageMixin:
         layout.addLayout(settings_group(
             "Оформлення", [theme_row, transparency_row]
         ))
+        layout.addLayout(settings_group("Віджет", [widget_row]))
         layout.addLayout(settings_group("Оновлення", [update_row]))
         layout.addLayout(settings_group("Запуск", [startup_row]))
 
         # Рядки, яким задаємо кольори теми
         self.setting_rows = [
-            notify_row, theme_row, transparency_row, update_row, startup_row
+            notify_row, theme_row, transparency_row, widget_row, update_row,
+            startup_row
         ]
 
         layout.addStretch()
@@ -458,6 +459,33 @@ class SettingsPageMixin:
         self.update_hint.setText(text)
         self.update_button.setEnabled(True)
 
+    def make_switch(self, checked, on_changed):
+        """Перемикач із підписом «Увімкнено/Вимкнено» ліворуч, як у Windows 11."""
+
+        switch = SwitchButton(indicatorPos=IndicatorPosition.RIGHT)
+        switch.setOnText("Увімкнено")
+        switch.setOffText("Вимкнено")
+        switch.setChecked(checked)
+        switch.checkedChanged.connect(on_changed)
+
+        return switch
+
+    def make_widget_row(self):
+
+        row = SettingRow(
+            FluentIcon.PIN,
+            "Віджет заряду",
+            "Значки пристроїв поверх усіх вікон"
+        )
+
+        self.widget_switch = self.make_switch(
+            self.widget_enabled(), self.set_widget_enabled
+        )
+        self.widget_switch.setAccessibleName("Віджет заряду")
+        row.row.addWidget(self.widget_switch)
+
+        return row
+
     def make_startup_row(self):
 
         row = SettingRow(
@@ -466,15 +494,9 @@ class SettingsPageMixin:
             "Після входу в систему"
         )
 
-        # Підпис «Увімкнено/Вимкнено» ліворуч від перемикача, як у Windows 11
-        self.startup_checkbox = SwitchButton(
-            indicatorPos=IndicatorPosition.RIGHT
+        self.startup_checkbox = self.make_switch(
+            self.is_startup_enabled(), self.toggle_startup
         )
-        self.startup_checkbox.setOnText("Увімкнено")
-        self.startup_checkbox.setOffText("Вимкнено")
-        self.startup_checkbox.setChecked(self.is_startup_enabled())
-        self.startup_checkbox.checkedChanged.connect(self.toggle_startup)
-
         row.row.addWidget(self.startup_checkbox)
 
         return row

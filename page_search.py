@@ -34,6 +34,7 @@ from device_manager import BluetoothScanner
 from page_devices import (
     CONTENT_WIDTH,
     SectionToggle,
+    address_key,
     make_scroll_page,
     top_bar,
 )
@@ -200,7 +201,6 @@ class SearchPageMixin:
         self.scan_error = ""
 
         # Підключення, що виконується зараз (одне за раз)
-        self.pair_thread = None
         self.pairing_address = None
         self.pairing_name = ""
         self.pairing_pin = ""
@@ -222,7 +222,6 @@ class SearchPageMixin:
         back.setToolTip("Назад")
         back.setAccessibleName("Назад")
         back.clicked.connect(lambda: self.switchTo(self.dashboard))
-        self.scanner_back_button = back
 
         self.scan_status = ElidedLabel("")
         self.scan_status.setFont(getFont(12))
@@ -304,6 +303,10 @@ class SearchPageMixin:
         # Показує їх scan_finished, що приходить одразу після цього
         self.last_scan_devices = devices
 
+        self.remember_kinds({
+            address_key(device["address"]): device for device in devices
+        })
+
     def show_scan_error(self, error):
         self.scan_error = str(error) or "Невідома помилка"
 
@@ -332,9 +335,16 @@ class SearchPageMixin:
             return
 
         if address.upper() not in self.saved_addresses():
+
+            kind = next((
+                device.get("kind") for device in self.last_scan_devices or []
+                if address_key(device["address"]) == address_key(address)
+            ), None)
+
             self.settings.setValue(
                 "saved_devices",
-                self.saved_device_list() + [{"name": name, "address": address}]
+                self.saved_device_list()
+                + [{"name": name, "address": address, "kind": kind}]
             )
 
         # Кнопка «Додати» стає позначкою «Додано»
@@ -555,7 +565,8 @@ class SearchPageMixin:
         icon = QLabel()
         icon.setFixedSize(24, 24)
         icon.setPixmap(device_pixmap(
-            detect_device_type(name)[0], colors["text"], 24,
+            detect_device_type(name, device.get("kind"))[0],
+            colors["text"], 24,
             self.devicePixelRatioF()
         ))
         layout.addWidget(icon)
@@ -689,7 +700,6 @@ class SearchPageMixin:
         thread.pin_shown.connect(self.show_pairing_pin)
         thread.done.connect(self.pair_finished)
 
-        self.pair_thread = thread
         start_thread(thread)
 
     def show_pairing_pin(self, pin):
@@ -700,7 +710,6 @@ class SearchPageMixin:
 
         name, address = self.pairing_name, self.pairing_address
 
-        self.pair_thread = None
         self.pairing_address = None
         self.pairing_pin = ""
 

@@ -20,6 +20,7 @@ from winrt.windows.devices.bluetooth.genericattributeprofile import (
 
 from winrt.windows.storage.streams import DataReader
 
+from device_icons import kind_from_appearance, kind_from_class
 from gamepad_battery import is_switch_controller_name, read_switch_batteries
 
 logger = logging.getLogger(__name__)
@@ -198,6 +199,22 @@ def valid_battery(value):
         return None
 
     return value if 0 <= value <= 100 else None
+
+
+def reported_kind(device, name):
+    """Тип, який повідомив сам пристрій, або None. Радіообміну немає."""
+
+    try:
+        if isinstance(device, BluetoothLEDevice):
+            return kind_from_appearance(device.appearance.raw_value)
+
+        raw = device.class_of_device.raw_value
+
+        return kind_from_class((raw >> 8) & 0x1F, (raw >> 2) & 0x3F, name)
+
+    except Exception as error:
+        log_error(f"Тип пристрою {name}", error)
+        return None
 
 
 def take_gamepad(pads, address):
@@ -472,8 +489,8 @@ class WindowsBluetoothManager:
                     "address": device_address,
                     "status": "Connected",
                     "battery": battery,
-                    "connection_type": "Bluetooth LE",
-                    "rssi": None
+                    "kind": reported_kind(device, device_name),
+                    "connection_type": "Bluetooth LE"
                 })
 
             except Exception as error:
@@ -576,8 +593,8 @@ class WindowsBluetoothManager:
                     "address": device_address,
                     "status": "Connected",
                     "battery": battery,
-                    "connection_type": "Classic Bluetooth",
-                    "rssi": None
+                    "kind": reported_kind(device, device_name),
+                    "connection_type": "Classic Bluetooth"
                 })
 
             except Exception as error:
@@ -625,8 +642,7 @@ class WindowsBluetoothManager:
                     "address": address or info.id,
                     "status": "Connected",
                     "battery": None,
-                    "connection_type": "Bluetooth",
-                    "rssi": None
+                    "connection_type": "Bluetooth"
                 })
 
         except Exception as error:
@@ -666,8 +682,13 @@ def get_bluetooth_devices():
                 or device.get("name")
             )
 
-            if key and key not in all_devices:
-                all_devices[key] = device
+            if not key:
+                continue
+
+            known = all_devices.setdefault(key, device)
+
+            # Телефон, наприклад, повідомляє тип лише через Classic
+            known["kind"] = known.get("kind") or device.get("kind")
 
         result = list(all_devices.values())
 

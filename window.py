@@ -16,11 +16,13 @@ from PySide6.QtCore import (
     QTimer,
     QSettings,
     Qt,
+    QUrl,
 )
 
 from PySide6.QtGui import (
     QColor,
     QCursor,
+    QDesktopServices,
     QGuiApplication,
     QIcon,
 )
@@ -30,6 +32,7 @@ from qfluentwidgets import (
     FluentWindow,
     FluentIcon,
     MenuAnimationType,
+    MessageBox,
     RoundMenu,
     Theme,
     setCustomStyleSheet,
@@ -38,8 +41,15 @@ from qfluentwidgets import (
 )
 
 from app_theme import DEFAULT_TRANSPARENCY, THEME_ACCENTS, THEMES, battery_fill
-from device_icons import detect_device_type
-from tray_icon import make_no_devices_icon, make_tray_icon, taskbar_is_light
+from desktop_widget import DesktopWidget
+from device_icons import DEFAULT_KIND, detect_device_type
+from tray_icon import (
+    keep_icon_near_clock,
+    make_no_devices_icon,
+    make_tray_icon,
+    needs_manual_pin,
+    taskbar_is_light,
+)
 from tray_popup import TrayPopup, popup_position
 from window_place import choose_place, default_place, screen_for
 
@@ -47,6 +57,7 @@ from page_devices import (
     DevicesPageMixin,
     POLL_INTERVAL_MS,
     device_count_text,
+    style_dialog,
     update_muted_colors,
 )
 from page_search import SearchPageMixin
@@ -64,6 +75,13 @@ TITLE_BAR_HEIGHT = 36
 
 # Атрибут Windows 11, що задає системний фон вікна (1 — без фону)
 DWMWA_SYSTEMBACKDROP_TYPE = 38
+
+# Коли після запуску закріпити значок трею біля годинника
+TRAY_PIN_DELAYS_MS = (500, 2000, 5000)
+
+# Windows 10: коли після відкриття вікна показати підказку про значок (мс)
+TRAY_HINT_DELAY_MS = 1000
+WINDOWS_TASKBAR_URL = "ms-settings:taskbar"
 
 # Через скільки після переміщення чи зміни розміру запам'ятати місце вікна (мс)
 SAVE_PLACE_DELAY_MS = 500
@@ -163,7 +181,7 @@ class BluetoothMonitor(
 
         # Який вигляд значка зараз: (чи є пристрої без заряду, світла панель)
         self.app_tray_state = None
-        self.update_app_tray_icon(False, taskbar_is_light())
+        self.update_app_tray_icon(None, taskbar_is_light())
 
         # Контекстне меню в стилі Windows 11 (тема підхоплюється сама)
         self.tray_menu = RoundMenu(parent=self)
@@ -184,12 +202,26 @@ class BluetoothMonitor(
         self.tray_popup = TrayPopup()
         self.tray_popup.open_requested.connect(self.show_window)
         self.tray_popup.settings_requested.connect(self.show_settings_page)
+
+        # Віджет заряду поверх усіх вікон (вмикається в «Налаштуваннях»)
+        self.desktop_widget = DesktopWidget(self.settings.value("widget/rect"))
+        self.desktop_widget.open_requested.connect(self.show_window)
+        self.desktop_widget.menu_requested.connect(self.show_widget_menu)
+        self.desktop_widget.moved.connect(
+            lambda rect: self.settings.setValue("widget/rect", rect)
+        )
+        self.desktop_widget.setVisible(self.widget_enabled())
+
         # Значок програми в треї видно, лише коли немає жодного значка
         # пристрою (нічого не підключено): тоді через нього можна відкрити
         # програму: ЛКМ відкриває вікно, ПКМ — меню
         self.tray_icon.setToolTip("Bluetooth Battery: немає підключених пристроїв")
         self.tray_icon.activated.connect(self.on_app_tray_activated)
         self.tray_icon.show()
+
+        # Windows запам'ятовує новий значок не одразу, тож пробуємо кілька разів
+        for delay in TRAY_PIN_DELAYS_MS:
+            QTimer.singleShot(delay, keep_icon_near_clock)
 
         # Автоматичне оновлення кожні 30 секунд
         self.refresh_timer = QTimer(self)
@@ -416,10 +448,6 @@ class BluetoothMonitor(
                 color: {c['text']};
             }}
 
-            QLabel#mutedLabel {{
-                color: {c['secondary']};
-            }}
-
             QFrame#settingRow {{
                 background-color: {c['card']};
                 border-radius: 10px;
@@ -467,7 +495,7 @@ class BluetoothMonitor(
             name = device.get("name") or "Невідомий пристрій"
             battery = device.get("battery")
 
-            kind, _ = detect_device_type(name)
+            kind, _ = detect_device_type(name, device.get("kind"))
 
             devices[key] = {
                 "name": name,
@@ -500,6 +528,55 @@ class BluetoothMonitor(
             update_failed=bool(self.last_error),
         )
 
+    def widget_enabled(self):
+        return self.settings.value("widget/enabled", False, type=bool)
+
+    def set_widget_enabled(self, enabled):
+        self.settings.setValue("widget/enabled", enabled)
+        self.desktop_widget.setVisible(enabled)
+
+    def update_desktop_widget(self):
+        """Передає віджету підключені пристрої з останнього опитування."""
+
+        stale = bool(self.last_error)
+        devices = self.popup_devices()
+
+        for device in devices:
+            name, battery = device["name"], device["battery"]
+            device["tooltip"] = (
+                f"{name}: немає даних" if battery is None
+                else self.device_tray_tooltip(name, battery, stale)
+            )
+
+        self.desktop_widget.set_devices(devices, stale)
+
+    def show_widget_menu(self, position):
+        """Меню віджета (ПКМ)."""
+
+        menu = RoundMenu(parent=self)
+        self.style_menu(menu)
+
+        for icon, text, action in (
+            (FluentIcon.HOME, "Відкрити", self.show_window),
+            (FluentIcon.SETTING, "Налаштування", self.show_settings_page),
+            (None, "", None),
+            # Перемикач у «Налаштуваннях» вимкне й сам віджет
+            (FluentIcon.HIDE, "Сховати віджет",
+             lambda: self.widget_switch.setChecked(False)),
+        ):
+            if action is None:
+                menu.addSeparator()
+                continue
+
+            item = Action(icon, text)
+            item.triggered.connect(lambda _=False, action=action: action())
+            menu.addAction(item)
+
+        # Віджет не забирає фокус, а без нього меню не закрилося б
+        # кліком повз нього
+        QTimer.singleShot(0, menu.activateWindow)
+        menu.exec(position)
+
     def on_app_tray_activated(self, reason):
         """Значок програми (заряду немає): ЛКМ відкриває вікно, ПКМ — меню."""
 
@@ -513,18 +590,21 @@ class BluetoothMonitor(
             self.tray_popup.hide()
             self.show_window()
 
-    def update_app_tray_icon(self, unknown, light_taskbar):
-        """«?», якщо пристрої є, але без даних про заряд; інакше знак Bluetooth."""
+    def update_app_tray_icon(self, kind, light_taskbar):
+        """«?» зі значком типу kind, коли заряд невідомий.
 
-        state = (unknown, light_taskbar)
+        kind=None: пристроїв немає, лише знак Bluetooth.
+        """
+
+        state = (kind, light_taskbar)
 
         if state == self.app_tray_state:
             return
 
         self.app_tray_state = state
         self.tray_icon.setIcon(
-            make_tray_icon(None, light_taskbar) if unknown
-            else make_no_devices_icon(light_taskbar)
+            make_no_devices_icon(light_taskbar) if kind is None
+            else make_tray_icon(None, light_taskbar, kind=kind)
         )
 
     def update_app_tray(self, light_taskbar):
@@ -534,9 +614,16 @@ class BluetoothMonitor(
             return
 
         # Пристрій може бути підключений, але не повідомляти свій заряд
-        count = len(self.popup_devices())
+        devices = self.popup_devices()
+        count = len(devices)
 
-        self.update_app_tray_icon(count > 0, light_taskbar)
+        # Один значок на всі пристрої: тип показуємо, лише якщо пристрій один
+        if count == 1:
+            kind = devices[0]["kind"]
+        else:
+            kind = DEFAULT_KIND if count else None
+
+        self.update_app_tray_icon(kind, light_taskbar)
 
         self.tray_icon.setToolTip(
             f"Bluetooth Battery: підключено {device_count_text(count)}, заряд невідомий"
@@ -544,6 +631,7 @@ class BluetoothMonitor(
         )
 
         self.tray_icon.setVisible(not self.device_tray_icons)
+        keep_icon_near_clock()
 
     def on_tray_activated(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
@@ -691,6 +779,38 @@ class BluetoothMonitor(
         self.raise_()
         self.activateWindow()
 
+        QTimer.singleShot(TRAY_HINT_DELAY_MS, self.show_tray_hint)
+
+    def show_tray_hint(self):
+        """Windows 10: один раз пояснює, як закріпити значок біля годинника."""
+
+        if (
+            not self.isVisible()
+            or self.settings.value("tray_hint_shown", False, type=bool)
+            or not needs_manual_pin()
+        ):
+            return
+
+        self.settings.setValue("tray_hint_shown", True)
+
+        box = MessageBox(
+            "Показувати заряд біля годинника?",
+            "Windows 10 може сховати значок програми під стрілкою «^». "
+            "Щоб заряд було видно завжди, відкрийте параметри панелі задач, "
+            "перейдіть до вибору значків і ввімкніть Bluetooth Battery. "
+            "Або просто перетягніть значок зі стрілки «^» до годинника.",
+            self,
+        )
+        box.yesButton.setText("Відкрити параметри")
+        box.cancelButton.setText("Не зараз")
+        style_dialog(box, self.theme_colors())
+
+        box.accepted.connect(
+            lambda: QDesktopServices.openUrl(QUrl(WINDOWS_TASKBAR_URL))
+        )
+        box.finished.connect(box.deleteLater)
+        box.open()
+
     def exit_application(self):
 
         self.force_quit = True
@@ -706,6 +826,7 @@ class BluetoothMonitor(
         self.tray_icon.hide()
 
         self.tray_popup.hide()
+        self.desktop_widget.hide()
 
         # Закриваємо головне вікно
         self.close()

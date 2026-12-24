@@ -110,7 +110,6 @@ class TrayPopup(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
 
         self.card = PopupSurface()
-        self.card.setObjectName("trayPopupCard")
         root.addWidget(self.card)
 
         self.card_layout = QVBoxLayout(self.card)

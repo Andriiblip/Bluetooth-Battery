@@ -17,7 +17,6 @@ THEMES = {
         # Заливка рядка, коли дані застарілі, і доріжка повзунка
         "bar_bg": "#3B404C",
         "accent": "#9DB8FF",
-        "accent_text": "#000000",
         "connected": "#5CD08A",
     },
     "light": {
@@ -34,7 +33,6 @@ THEMES = {
         # Заливка рядка, коли дані застарілі, і доріжка повзунка
         "bar_bg": "#D8DCE4",
         "accent": "#2F4FC4",
-        "accent_text": "#FFFFFF",
         "connected": "#08783F",
     },
     "copper": {
@@ -51,7 +49,6 @@ THEMES = {
         # Заливка рядка, коли дані застарілі, і доріжка повзунка
         "bar_bg": "#6B4632",
         "accent": "#FFBE8F",
-        "accent_text": "#000000",
         "connected": "#8ADDA6",
     },
 }
@@ -92,12 +89,6 @@ _LEVEL_COLUMN = {"dark": 1, "light": 2, "copper": 3}
 # Нижче цього порогу заряд критичний: пристрій пора зарядити
 CRITICAL_LEVEL = 20
 
-BATTERY_COLOR_UNKNOWN = {
-    "dark": "#B9BECB",
-    "light": "#505666",
-    "copper": "#E0C4AF",
-}
-
 
 def battery_color(battery, theme="dark"):
     """Колір заряду.
@@ -110,9 +101,6 @@ def battery_color(battery, theme="dark"):
         theme = "light"
     elif not theme:
         theme = "dark"
-
-    if battery is None:
-        return BATTERY_COLOR_UNKNOWN.get(theme, BATTERY_COLOR_UNKNOWN["dark"])
 
     return _level_value(BATTERY_LEVELS, battery, theme)
 

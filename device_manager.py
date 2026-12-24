@@ -5,10 +5,38 @@ import logging
 from PySide6.QtCore import QThread, Signal
 from bleak import BleakScanner
 from bt_pairing import discover_devices, get_paired_addresses
+from device_icons import kind_from_appearance
 from threads import run_interruptible
 from windows_device_manager import get_classic_bluetooth_devices
 
 logger = logging.getLogger(__name__)
+
+# Поле «вигляд пристрою» в BLE-оголошенні
+APPEARANCE_FIELD = 0x19
+
+
+def advertised_kind(advertisement):
+    """Тип із BLE-оголошення або None.
+
+    bleak не віддає це поле окремо, тож беремо його з даних Windows.
+    """
+
+    try:
+        for received in advertisement.platform_data[1]:
+
+            if received is None:
+                continue
+
+            for section in received.advertisement.data_sections:
+                if section.data_type == APPEARANCE_FIELD:
+                    return kind_from_appearance(
+                        int.from_bytes(bytes(section.data)[:2], "little")
+                    )
+
+    except Exception as error:
+        logger.debug("Тип із BLE-оголошення: %r", error)
+
+    return None
 
 
 class BluetoothScanner(QThread):
@@ -42,12 +70,16 @@ class BluetoothScanner(QThread):
 
                     if existing:
                         existing["name"] = windows_device["name"]
+                        existing["kind"] = (
+                            windows_device["kind"] or existing.get("kind")
+                        )
                         existing["paired"] = True
                         existing["connected"] = True
                     else:
                         devices.append({
                             "name": windows_device["name"],
                             "address": address,
+                            "kind": windows_device["kind"],
                             "rssi": None,
                             "paired": True,
                             "connected": True
@@ -114,6 +146,7 @@ class BluetoothScanner(QThread):
             devices.append({
                 "name": name,
                 "address": address,
+                "kind": advertised_kind(advertisement),
                 "rssi": advertisement.rssi
             })
 
@@ -132,6 +165,7 @@ class BluetoothScanner(QThread):
             existing["paired"] = found["paired"]
             existing["connected"] = found["connected"]
             existing["name"] = existing["name"] or found["name"]
+            existing["kind"] = found["kind"] or existing["kind"]
 
             if existing["rssi"] is None:
                 existing["rssi"] = found["rssi"]

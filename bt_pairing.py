@@ -267,6 +267,9 @@ AEP_SIGNAL = "System.Devices.Aep.SignalStrength"
 AEP_PAIRED = "System.Devices.Aep.IsPaired"
 AEP_PRESENT = "System.Devices.Aep.IsPresent"
 AEP_CONNECTED = "System.Devices.Aep.IsConnected"
+AEP_CLASS_MAJOR = "System.Devices.Aep.Bluetooth.Cod.Major"
+AEP_CLASS_MINOR = "System.Devices.Aep.Bluetooth.Cod.Minor"
+AEP_APPEARANCE = "System.Devices.Aep.Bluetooth.Le.Appearance"
 
 # Протоколи Bluetooth Classic і Bluetooth LE
 CLASSIC_PROTOCOL = "{e0cbf06c-cd8b-4647-bb8a-263b43f0f974}"
@@ -292,7 +295,7 @@ async def discover_devices(seconds=10.0):
     Повертає і сполучені з Windows пристрої (з позначкою, чи підключені
     вони зараз), і несполучені поблизу, зокрема Classic-навушники
     в режимі сполучення. Список словників
-    {"name", "address", "rssi", "paired", "connected", "device_id"}.
+    {"name", "address", "rssi", "paired", "connected", "kind", "device_id"}.
     """
 
     from winrt.windows.devices.bluetooth import BluetoothDevice, BluetoothLEDevice
@@ -301,6 +304,7 @@ async def discover_devices(seconds=10.0):
         DeviceInformationKind,
     )
 
+    from device_icons import kind_from_appearance, kind_from_class
     from windows_device_manager import get_property, unbox_number
 
     found = {}
@@ -326,6 +330,13 @@ async def discover_devices(seconds=10.0):
             if rssi is not None and rssi > 0:
                 rssi = None
 
+            def number(key):
+                return unbox_number(get_property(properties, key)) or 0
+
+            kind = kind_from_class(
+                number(AEP_CLASS_MAJOR), number(AEP_CLASS_MINOR), info.name
+            ) or kind_from_appearance(number(AEP_APPEARANCE))
+
             with lock:
                 old = found.get(address)
                 found[address] = {
@@ -334,6 +345,7 @@ async def discover_devices(seconds=10.0):
                     "rssi": rssi if rssi is not None else (old or {}).get("rssi"),
                     "paired": paired or bool((old or {}).get("paired")),
                     "connected": connected or bool((old or {}).get("connected")),
+                    "kind": kind or (old or {}).get("kind"),
                     "device_id": info.id,
                 }
 
@@ -356,7 +368,10 @@ async def discover_devices(seconds=10.0):
         try:
             watcher = DeviceInformation.create_watcher(
                 selector,
-                [AEP_SIGNAL, AEP_PAIRED, AEP_PRESENT, AEP_CONNECTED],
+                [
+                    AEP_SIGNAL, AEP_PAIRED, AEP_PRESENT, AEP_CONNECTED,
+                    AEP_CLASS_MAJOR, AEP_CLASS_MINOR, AEP_APPEARANCE,
+                ],
                 DeviceInformationKind.ASSOCIATION_ENDPOINT,
             )
 
