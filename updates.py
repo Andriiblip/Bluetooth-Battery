@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 # Версія програми. Перед новим випуском збільшити тут і створити на GitHub
 # Release з таким самим тегом, наприклад v1.1.0, і zip-архівом програми
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 
 GITHUB_REPO = "Andriiblip/Bluetooth-Battery"
 LATEST_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
