@@ -1,10 +1,6 @@
 # Малювання значка заряду для системного трею: згори значок пристрою, під ним
 # цифри заряду, а внизу смужка рівня кольором стану.
 
-import ctypes
-import logging
-import winreg
-
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import (
     QColor,
@@ -23,12 +19,6 @@ from device_icons import (
     SMALL_GLYPHS,
     device_pixmap,
 )
-from windows_version import is_windows_11
-
-logger = logging.getLogger(__name__)
-
-# Тут Windows 11 зберігає, які значки показувати біля годинника
-TRAY_SETTINGS_KEY = r"Control Panel\NotifyIconSettings"
 
 # Шрифти за пріоритетом: перший знайдений у системі буде використаний
 TRAY_FONT_FAMILIES = ["Segoe UI Variable Display", "Segoe UI", "Arial"]
@@ -158,115 +148,6 @@ PIXEL_DIGITS = {
 # Фон порожньої частини смужки
 TRACK_ON_DARK = QColor(255, 255, 255, 60)
 TRACK_ON_LIGHT = QColor(0, 0, 0, 45)
-
-
-def taskbar_is_light():
-    """Чи світла зараз панель задач Windows (налаштування «Режим Windows»)."""
-
-    try:
-        with winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER,
-            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
-        ) as key:
-            value, _ = winreg.QueryValueEx(key, "SystemUsesLightTheme")
-            return bool(value)
-
-    except OSError:
-        return False
-
-
-def process_path():
-    """Шлях до .exe цього процесу, яким його бачить Windows."""
-
-    buffer = ctypes.create_unicode_buffer(32768)
-    ctypes.windll.kernel32.GetModuleFileNameW(None, buffer, len(buffer))
-
-    return buffer.value
-
-
-def is_same_program(saved, path):
-    """Чи цей запис Windows про нашу програму.
-
-    Початок шляху Windows може замінити кодом теки: «{…}\\Тека\\Файл.exe».
-    """
-
-    saved, path = saved.lower(), path.lower()
-
-    if saved.startswith("{"):
-        return path.endswith(saved.partition("}")[2] or saved)
-
-    return saved == path
-
-
-def keep_icon_near_clock():
-    """Просить Windows 11 показувати значки програми біля годинника.
-
-    Інакше нові значки потрапляють у прихований список (стрілка «^»).
-    Повертає True, якщо запис програми знайдено: Windows створює його
-    трохи пізніше, ніж з'являється значок. У Windows 10 його немає:
-    там користувач закріплює значок сам (див. needs_manual_pin).
-    """
-
-    path = process_path()
-    found = False
-
-    try:
-        with winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER, TRAY_SETTINGS_KEY
-        ) as root:
-
-            names = [
-                winreg.EnumKey(root, index)
-                for index in range(winreg.QueryInfoKey(root)[0])
-            ]
-
-            for name in names:
-                with winreg.OpenKey(root, name) as key:
-                    values = dict(
-                        winreg.EnumValue(key, index)[:2]
-                        for index in range(winreg.QueryInfoKey(key)[1])
-                    )
-
-                if not is_same_program(
-                    str(values.get("ExecutablePath", "")), path
-                ):
-                    continue
-
-                found = True
-
-                if values.get("IsPromoted") != 1:
-                    with winreg.OpenKey(
-                        root, name, 0, winreg.KEY_SET_VALUE
-                    ) as key:
-                        winreg.SetValueEx(
-                            key, "IsPromoted", 0, winreg.REG_DWORD, 1
-                        )
-
-    except FileNotFoundError:
-        pass
-
-    except OSError as error:
-        logger.warning("Не вдалося закріпити значок біля годинника: %s", error)
-
-    return found
-
-
-def needs_manual_pin():
-    """Чи має користувач сам закріпити значок біля годинника (Windows 10)."""
-
-    if is_windows_11():
-        return False
-
-    # Користувач міг увімкнути показ усіх значків: тоді закріплювати нічого
-    try:
-        with winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER,
-            r"Software\Microsoft\Windows\CurrentVersion\Explorer"
-        ) as key:
-            return winreg.QueryValueEx(key, "EnableAutoTray")[0] != 0
-
-    except OSError:
-        return True
 
 
 def taskbar_colors(light_taskbar):

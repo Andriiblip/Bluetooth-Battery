@@ -4,12 +4,13 @@
 # Друга копія бачить, що назва зайнята, просить першу показати вікно
 # і завершується, не створюючи ще одного значка в треї.
 
-import ctypes
 import getpass
 import hashlib
 
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
+
+import system
 
 APP_ID = "BluetoothDeviceMonitor"
 
@@ -21,7 +22,7 @@ ACK_TIMEOUT_MS = 2000
 
 
 def make_server_name(app_id=APP_ID):
-    """Назва сервера з відбитком імені користувача Windows.
+    """Назва сервера з відбитком імені користувача системи.
 
     Так різні користувачі одного ПК не заважають один одному.
     """
@@ -118,10 +119,7 @@ class SingleInstance(QObject):
             return False
 
         # Дозволяємо першій копії вийти на передній план
-        try:
-            ctypes.windll.user32.AllowSetForegroundWindow(-1)
-        except Exception:
-            pass
+        system.allow_foreground()
 
         socket.write(b"show")
         socket.flush()
