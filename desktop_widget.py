@@ -5,6 +5,7 @@
 # темним контуром, а кольори не залежать від теми програми.
 
 import ctypes
+from dataclasses import dataclass
 
 from PySide6.QtCore import QByteArray, QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPainterPath, QPen
@@ -19,27 +20,96 @@ COLORS = THEMES["dark"]
 
 # Розміри в логічних пікселях: масштаб Windows Qt врахує сам
 MARGIN = 4
-CELL = QSize(56, 66)
-CELL_GAP = 8
+# Дуга майже торкається країв комірки, тож між сусідніми досить 2 пікселів
+COLUMN_GAP = 2
 MAX_COLUMNS = 6
 
-ARC_CENTER = 28
-ARC_RADIUS = 24
-ARC_WIDTH = 4
 # Дуга починається внизу ліворуч і йде за годинниковою стрілкою (градуси)
 ARC_START = 225
 ARC_SPAN = 270
 
-ICON_SIZE = 24
-ICON_LINE = 1.7
+# Контур захищає від строкатих шпалер, тож він однаковий для всіх розмірів
 OUTLINE = 1.5
 # Контур товщає, коли віджет під курсором: його можна тягнути
 HOVER_OUTLINE = 2.5
 
 FONT_FAMILIES = ["Segoe UI Variable Display", "Segoe UI", "Arial"]
-FONT_SIZE = 14
-# Середина рядка з числом від верху комірки
-TEXT_CENTER = 58
+
+
+@dataclass(frozen=True)
+class Look:
+    """Розміри однієї комірки віджета."""
+
+    cell: QSize
+    row_gap: int
+    # Середина дуги від лівого й верхнього країв комірки
+    arc_center: float
+    arc_radius: float
+    arc_width: float
+    icon_size: float
+    icon_line: float
+    font_size: int
+    # Середина рядка з числом від верху комірки
+    text_center: float
+
+
+# Розмір віджета від 0 до 100. Між цими трьома точками розміри
+# змінюються плавно (див. look_for). Цифри й лінії малого зменшено
+# не пропорційно: інакше їх важко прочитати
+LOOKS = {
+    0: Look(QSize(42, 52), 6, 21, 17.5, 3, 18, 1.5, 12, 45),
+    40: Look(QSize(56, 66), 8, 28, 24, 4, 24, 1.7, 14, 58),
+    100: Look(QSize(76, 88), 10, 38, 33.5, 5, 34, 2.4, 20, 78),
+}
+
+# Готові розміри: під цими назвами їх зберігали, поки не було повзунка
+SIZE_PRESETS = {"small": 0, "medium": 40, "large": 100}
+DEFAULT_SIZE = SIZE_PRESETS["medium"]
+
+
+def size_value(saved):
+    """Збережений розмір: число 0–100 або стара назва."""
+
+    try:
+        value = int(SIZE_PRESETS.get(saved, saved))
+    except (TypeError, ValueError):
+        return DEFAULT_SIZE
+
+    return max(0, min(100, value))
+
+
+def look_for(size):
+    """Розміри комірки для size від 0 до 100."""
+
+    if size in LOOKS:
+        return LOOKS[size]
+
+    points = sorted(LOOKS)
+    start = max(point for point in points if point < size)
+    end = min(point for point in points if point > size)
+    low, high = LOOKS[start], LOOKS[end]
+    share = (size - start) / (end - start)
+
+    def between(first, second):
+        return first + (second - first) * share
+
+    # Парна ширина: тоді середина дуги припадає рівно на межу пікселів
+    width = 2 * round(between(low.cell.width(), high.cell.width()) / 2)
+
+    return Look(
+        cell=QSize(
+            width, round(between(low.cell.height(), high.cell.height()))
+        ),
+        row_gap=round(between(low.row_gap, high.row_gap)),
+        arc_center=width / 2,
+        arc_radius=between(low.arc_radius, high.arc_radius),
+        arc_width=between(low.arc_width, high.arc_width),
+        icon_size=between(low.icon_size, high.icon_size),
+        icon_line=between(low.icon_line, high.icon_line),
+        font_size=round(between(low.font_size, high.font_size)),
+        text_center=between(low.text_center, high.text_center),
+    )
+
 
 # Відступ від кута екрана, поки користувач не перемістив віджет
 SCREEN_MARGIN = 24
@@ -56,28 +126,28 @@ SWP_NOOWNERZORDER = 0x0200
 KIND_ORDER = [*DEVICE_LABELS, DEFAULT_KIND]
 
 
-def widget_size(count):
+def widget_size(count, look=LOOKS[DEFAULT_SIZE]):
     """Розмір віджета для count комірок."""
 
     columns = min(count, MAX_COLUMNS)
     rows = -(-count // MAX_COLUMNS)
 
     return QSize(
-        2 * MARGIN + columns * CELL.width() + (columns - 1) * CELL_GAP,
-        2 * MARGIN + rows * CELL.height() + (rows - 1) * CELL_GAP
+        2 * MARGIN + columns * look.cell.width() + (columns - 1) * COLUMN_GAP,
+        2 * MARGIN + rows * look.cell.height() + (rows - 1) * look.row_gap
     )
 
 
-def cell_rect(index):
+def cell_rect(index, look=LOOKS[DEFAULT_SIZE]):
 
     row, column = divmod(index, MAX_COLUMNS)
 
     return QRect(
         QPoint(
-            MARGIN + column * (CELL.width() + CELL_GAP),
-            MARGIN + row * (CELL.height() + CELL_GAP)
+            MARGIN + column * (look.cell.width() + COLUMN_GAP),
+            MARGIN + row * (look.cell.height() + look.row_gap)
         ),
-        CELL
+        look.cell
     )
 
 
@@ -137,8 +207,9 @@ class DesktopWidget(QWidget):
     # Користувач перетягнув віджет: нове місце
     moved = Signal(QRect)
 
-    def __init__(self, place=None):
-        """place: збережене місце віджета (QRect) або None."""
+    def __init__(self, place=None, size=DEFAULT_SIZE):
+        """place: збережене місце віджета (QRect) або None;
+        size: від 0 до 100."""
 
         # Tool: без кнопки на панелі задач. Фокус віджет не забирає,
         # тож гра чи інша програма лишається активною
@@ -158,6 +229,7 @@ class DesktopWidget(QWidget):
         self.setCursor(Qt.CursorShape.OpenHandCursor)
 
         self._place = place
+        self._look = look_for(size)
         self._devices = []
         self._stale = False
         self._hovered = False
@@ -171,7 +243,7 @@ class DesktopWidget(QWidget):
         self._top_timer.setInterval(STAY_ON_TOP_MS)
         self._top_timer.timeout.connect(self.keep_on_top)
 
-        self.resize(widget_size(1))
+        self.resize(widget_size(1, self._look))
 
     # -------------------------
     # Дані
@@ -188,8 +260,17 @@ class DesktopWidget(QWidget):
             key=lambda item: (KIND_ORDER.index(item["kind"]), item["name"].lower())
         )
         self._stale = stale
+        self.update_size()
 
-        self.resize(widget_size(max(1, len(self._devices))))
+    def set_size(self, size):
+        """size: від 0 до 100. Збережене місце не змінюється, тож попередній
+        розмір поверне віджет точно туди, де він був."""
+
+        self._look = look_for(size)
+        self.update_size()
+
+    def update_size(self):
+        self.resize(widget_size(max(1, len(self._devices)), self._look))
         self.update_place()
         self.update()
 
@@ -325,7 +406,7 @@ class DesktopWidget(QWidget):
             return "Немає підключених пристроїв"
 
         for index, device in enumerate(self._devices):
-            if cell_rect(index).contains(position):
+            if cell_rect(index, self._look).contains(position):
                 return device["tooltip"]
 
         return ""
@@ -342,14 +423,14 @@ class DesktopWidget(QWidget):
         outline = HOVER_OUTLINE if self._hovered else OUTLINE
 
         if not self._devices:
-            self._grab_area(painter, cell_rect(0))
+            self._grab_area(painter, cell_rect(0, self._look))
             self._draw_icon(
-                painter, cell_rect(0), DEFAULT_KIND, COLORS["secondary"], outline
+                painter, cell_rect(0, self._look), DEFAULT_KIND, COLORS["secondary"], outline
             )
             return
 
         for index, device in enumerate(self._devices):
-            self._draw_device(painter, cell_rect(index), device, outline)
+            self._draw_device(painter, cell_rect(index, self._look), device, outline)
 
     def _grab_area(self, painter, cell):
         """Майже невидима заливка: крізь повністю прозорі місця
@@ -357,7 +438,10 @@ class DesktopWidget(QWidget):
 
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(0, 0, 0, 1))
-        painter.drawRoundedRect(cell, 8, 8)
+
+        # Разом із половиною проміжку, щоб між сусідніми не було щілини
+        side = COLUMN_GAP // 2
+        painter.drawRect(cell.adjusted(-side, 0, side, 0))
 
     def _draw_device(self, painter, cell, device, outline):
 
@@ -371,11 +455,11 @@ class DesktopWidget(QWidget):
         self._grab_area(painter, cell)
 
         # Дуга: контур, порожня частина, заряд
-        self._draw_arc(painter, cell, 100, COLORS["background"], ARC_WIDTH + 2 * outline)
-        self._draw_arc(painter, cell, 100, COLORS["bar_bg"], ARC_WIDTH)
+        self._draw_arc(painter, cell, 100, COLORS["background"], self._look.arc_width + 2 * outline)
+        self._draw_arc(painter, cell, 100, COLORS["bar_bg"], self._look.arc_width)
 
         if battery:
-            self._draw_arc(painter, cell, min(battery, 100), color, ARC_WIDTH)
+            self._draw_arc(painter, cell, min(battery, 100), color, self._look.arc_width)
 
         self._draw_icon(painter, cell, device["kind"], color, outline)
         self._draw_text(
@@ -392,9 +476,9 @@ class DesktopWidget(QWidget):
         # Кути Qt рахує в 1/16 градуса, проти годинникової стрілки
         painter.drawArc(
             QRectF(
-                cell.x() + ARC_CENTER - ARC_RADIUS,
-                cell.y() + ARC_CENTER - ARC_RADIUS,
-                2 * ARC_RADIUS, 2 * ARC_RADIUS
+                cell.x() + self._look.arc_center - self._look.arc_radius,
+                cell.y() + self._look.arc_center - self._look.arc_radius,
+                2 * self._look.arc_radius, 2 * self._look.arc_radius
             ),
             ARC_START * 16, -round(ARC_SPAN * 16 * percent / 100)
         )
@@ -405,17 +489,20 @@ class DesktopWidget(QWidget):
 
         # Поля навколо сітки 24x24, щоб контур не обрізався
         pad = 3
+        # Скільки пікселів екрана в одиниці сітки
+        scale = self._look.icon_size / 24
+        line = self._look.icon_line
         svg = (
             f'<svg xmlns="http://www.w3.org/2000/svg" '
             f'viewBox="{-pad} {-pad} {24 + 2 * pad} {24 + 2 * pad}" '
             f'fill="none" stroke-linecap="round" stroke-linejoin="round">'
             f'<g stroke="{COLORS["background"]}" '
-            f'stroke-width="{ICON_LINE + 2 * outline}">{shapes}</g>'
-            f'<g stroke="{color}" stroke-width="{ICON_LINE}">{shapes}</g></svg>'
+            f'stroke-width="{(line + 2 * outline) / scale}">{shapes}</g>'
+            f'<g stroke="{color}" stroke-width="{line / scale}">{shapes}</g></svg>'
         )
 
-        size = ICON_SIZE + 2 * pad
-        offset = ARC_CENTER - size / 2
+        size = (24 + 2 * pad) * scale
+        offset = self._look.arc_center - size / 2
 
         QSvgRenderer(QByteArray(svg.encode("utf-8"))).render(
             painter, QRectF(cell.x() + offset, cell.y() + offset, size, size)
@@ -426,7 +513,7 @@ class DesktopWidget(QWidget):
         font = QFont()
         font.setFamilies(FONT_FAMILIES)
         font.setWeight(QFont.Weight.Bold)
-        font.setPixelSize(FONT_SIZE)
+        font.setPixelSize(self._look.font_size)
 
         path = QPainterPath()
         path.addText(0, 0, font, text)
@@ -434,7 +521,7 @@ class DesktopWidget(QWidget):
         bounds = path.boundingRect()
         path.translate(
             cell.x() + cell.width() / 2 - bounds.center().x(),
-            cell.y() + TEXT_CENTER - bounds.center().y()
+            cell.y() + self._look.text_center - bounds.center().y()
         )
 
         pen = QPen(QColor(COLORS["background"]), 2 * outline)

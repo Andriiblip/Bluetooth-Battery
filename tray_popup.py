@@ -1,41 +1,83 @@
-# Маленьке віконце зі станом підключених пристроїв у стилі Windows 11.
-# Відкривається кліком по значку в треї, закривається кліком повз нього.
+# Віконце програми біля трею: сторінки, нижні кнопки, повідомлення,
+# фон і правила, коли віконце закривається саме.
+#
+# TrayWindow — основа для BluetoothMonitor (window.py), який додає сторінки.
 
-import time
+import ctypes
+import os
 
-from PySide6.QtCore import Qt, QPoint, QRectF, QSize, Signal
-from PySide6.QtGui import QColor, QCursor, QGuiApplication, QPainter, QPen
+from ctypes import wintypes
+
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer
+from PySide6.QtGui import (
+    QColor,
+    QCursor,
+    QFont,
+    QGuiApplication,
+    QPainter,
+    QPen,
+)
 from PySide6.QtWidgets import (
+    QAbstractButton,
+    QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QPushButton,
-    QToolButton,
+    QScrollArea,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from qfluentwidgets import FluentIcon, SmoothScrollArea
+from qfluentwidgets import (
+    FluentIcon,
+    PrimaryPushButton,
+    PushButton,
+    TransparentToolButton,
+)
+from qfluentwidgets.common.font import getFont
 
-from app_theme import battery_color
-from device_icons import device_pixmap
-from widgets import BatteryRow, ElidedLabel, NoticeMark
+from app_theme import battery_fill
+from widgets import ElidedLabel, NoticeMark
+from windows_version import is_windows_11
 
-POPUP_WIDTH = 340
-POPUP_RADIUS = 12
+POPUP_WIDTH = 400
+POPUP_RADIUS = 8
 
-# Рядок пристрою; якщо пристроїв більше за MAX_ROWS, список прокручується
-ROW_HEIGHT = 48
-ROW_GAP = 6
-MAX_ROWS = 6
+# Найбільша висота; на малому екрані віконце нижче, а сторінка прокручується
+PAGE_HEIGHT = 560
+
+HEADER_HEIGHT = 48
+FOOTER_HEIGHT = 56
+BAND_HEIGHT = 40
+
+# Поля сторінок: разом із рамкою віконця виходить 12
+SIDE_MARGIN = 11
+BOTTOM_MARGIN = 10
 
 # Відстань від курсора (значка в треї) і від краю екрана
 EDGE_GAP = 10
 
-# Після закриття віконце кілька мілісекунд не відкривається знову:
-# клік по значку, коли віконце відкрите, спершу закриває його (клік повз нього),
-# і без цієї паузи воно б одразу відкрилося ще раз
-REOPEN_PAUSE_S = 0.35
+# Як часто перевіряти, чи натиснули мишею поза віконцем (мс)
+WATCH_INTERVAL_MS = 40
+
+# Скільки після відпускання кнопки миші чекати на клік від значка в треї (мс)
+ICON_CLICK_WAIT_MS = 400
+
+# Кути віконця у Windows 11: заокруглені
+DWMWA_WINDOW_CORNER_PREFERENCE = 33
+DWMWCP_ROUND = 2
+
+VK_LBUTTON = 1
+VK_RBUTTON = 2
+
+user32 = ctypes.WinDLL("user32")
+user32.GetForegroundWindow.restype = wintypes.HWND
+user32.GetWindowThreadProcessId.argtypes = [
+    wintypes.HWND, ctypes.POINTER(wintypes.DWORD)
+]
+user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+user32.GetAsyncKeyState.restype = ctypes.c_short
 
 
 def popup_position(cursor, size, available, gap=EDGE_GAP):
@@ -61,292 +103,638 @@ def popup_position(cursor, size, available, gap=EDGE_GAP):
     return QPoint(x, y)
 
 
-class PopupSurface(QFrame):
-    """Фон віконця: заокруглена картка з рамкою."""
+def clock_corner(screen):
+    """Точка біля годинника: там віконце стоїть, коли відкрите не зі значка."""
 
-    def __init__(self, parent=None):
+    area, available = screen.geometry(), screen.availableGeometry()
+
+    if available.top() > area.top():
+        return available.topRight()
+
+    if available.left() > area.left():
+        return available.bottomLeft()
+
+    return available.bottomRight()
+
+
+def mouse_pressed(*buttons):
+    return any(user32.GetAsyncKeyState(button) & 0x8000 for button in buttons)
+
+
+def foreground_is_foreign():
+    """Чи активне зараз вікно іншої програми."""
+
+    window = user32.GetForegroundWindow()
+
+    if not window:
+        return False
+
+    process = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(window, ctypes.byref(process))
+
+    return process.value != os.getpid()
+
+
+class NavButton(QAbstractButton):
+    """Кнопка внизу віконця: значок, назва й риска під вибраною сторінкою."""
+
+    def __init__(self, icon, text, parent=None):
         super().__init__(parent)
 
-        self.background = QColor()
-        self.border = QColor()
+        self._icon = icon
+        self._colors = None
+
+        # Рамку показуємо, лише коли на кнопку перейшли клавішею Tab
+        self._focus_frame = False
+
+        self.setText(text)
+        self.setAccessibleName(text)
+        self.setCheckable(True)
+        self.setFixedHeight(40)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+
+    def set_colors(self, colors):
+        self._colors = colors
+        self.update()
+
+    def _content(self):
+        """Де стоять значок і напис."""
+
+        width = 24 + self.fontMetrics().horizontalAdvance(self.text())
+        return (self.width() - width) // 2
+
+    def mark_position(self):
+        return QPoint(self._content() + 8, 4)
+
+    def focusInEvent(self, event):
+        self._focus_frame = event.reason() in (
+            Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason
+        )
+        super().focusInEvent(event)
+
+    def nextCheckState(self):
+        # Вибрану сторінку задає лише сам перехід на неї (switchTo)
+        pass
+
+    def paintEvent(self, event):
+
+        colors = self._colors
+
+        if colors is None:
+            return
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        selected = self.isChecked()
+        rect = QRectF(self.rect())
+
+        painter.setPen(Qt.PenStyle.NoPen)
+
+        if selected or self.underMouse():
+            painter.setBrush(QColor(colors["hover"]))
+            painter.drawRoundedRect(rect, 6, 6)
+
+        if selected:
+            painter.setBrush(QColor(colors["accent"]))
+            painter.drawRoundedRect(
+                QRectF(rect.center().x() - 12, rect.bottom() - 3, 24, 3),
+                1.5, 1.5
+            )
+
+        if self.hasFocus() and self._focus_frame:
+            painter.setPen(QPen(QColor(colors["accent"]), 1.5))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 6, 6)
+
+        color = QColor(colors["text" if selected else "secondary"])
+        left = self._content()
+
+        self._icon.icon(color=color).paint(
+            painter, QRect(left, (self.height() - 16) // 2, 16, 16)
+        )
+
+        painter.setPen(color)
+        painter.setFont(self.font())
+        painter.drawText(
+            self.rect().adjusted(left + 24, 0, 0, 0),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            self.text()
+        )
+
+
+class TrayWindow(QWidget):
+
+    def __init__(self):
+
+        # Tool: без кнопки на панелі задач. Не Popup: такі вікна закриваються
+        # від будь-якого кліку поза ними, навіть під час підключення пристрою
+        QWidget.__init__(
+            self,
+            None,
+            Qt.WindowType.Tool
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.NoDropShadowWindowHint
+        )
+
+        # Прозорі лише кути за заокругленою рамкою (для Windows 10)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
+        self._background = QColor()
+        self._border = QColor()
+
+        # Значок чи кут екрана, біля якого стоїть віконце
+        self._anchor = None
+
+        # Чи отримало віконце фокус після відкриття
+        self._was_active = False
+        self._mouse_down = False
+        self._menu_open = False
+
+        # Віконце закрив клік по значку в треї: сам цей клік
+        # не має відкрити його знову
+        self._ignore_icon_click = False
+
+        self._watch_timer = QTimer(self)
+        self._watch_timer.setInterval(WATCH_INTERVAL_MS)
+        self._watch_timer.timeout.connect(self._watch_mouse)
+
+        self._release_timer = QTimer(self)
+        self._release_timer.setInterval(WATCH_INTERVAL_MS)
+        self._release_timer.timeout.connect(self._watch_release)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(1, 1, 1, 1)
+        root.setSpacing(0)
+
+        self.stackedWidget = QStackedWidget()
+        root.addWidget(self.stackedWidget, 1)
+        root.addWidget(self._make_band())
+        root.addWidget(self._make_footer())
+
+        self._make_message()
+        self._make_dialog_page()
+        self._round_corners()
+
+    # -------------------------
+    # Частини віконця
+    # -------------------------
+
+    def _make_footer(self):
+
+        self.footer = QStackedWidget()
+        self.footer.setObjectName("popupFooter")
+        self.footer.setFixedHeight(FOOTER_HEIGHT)
+
+        self.devices_nav = NavButton(FluentIcon.IOT, "Пристрої")
+        self.settings_nav = NavButton(FluentIcon.SETTING, "Налаштування")
+
+        # Знак на шестерні: вийшла нова версія
+        self.new_version_mark = NoticeMark(16, True, self.settings_nav)
+        self.new_version_mark.hide()
+
+        self.dialog_yes = PrimaryPushButton()
+        self.dialog_no = PushButton()
+
+        for buttons in (
+            (self.devices_nav, self.settings_nav),
+            (self.dialog_yes, self.dialog_no),
+        ):
+            page = QWidget()
+            row = QHBoxLayout(page)
+            row.setContentsMargins(SIDE_MARGIN, 0, SIDE_MARGIN, 0)
+            row.setSpacing(8)
+
+            for button in buttons:
+                button.setFont(getFont(13, QFont.Weight.DemiBold))
+                button.setFixedHeight(40)
+                button.setCursor(Qt.CursorShape.PointingHandCursor)
+                row.addWidget(button, 1)
+
+            self.footer.addWidget(page)
+
+        self.dialog_yes.clicked.connect(lambda: self._close_dialog(True))
+        self.dialog_no.clicked.connect(lambda: self._close_dialog(False))
+
+        return self.footer
+
+    def _make_band(self):
+        """Смужка над нижніми кнопками: «Що нового» або підказка."""
+
+        self.band = QWidget()
+        outer = QVBoxLayout(self.band)
+        outer.setContentsMargins(SIDE_MARGIN, 0, SIDE_MARGIN, 8)
+
+        frame = QFrame()
+        frame.setObjectName("popupBand")
+        frame.setFixedHeight(BAND_HEIGHT)
+        outer.addWidget(frame)
+
+        row = QHBoxLayout(frame)
+        row.setContentsMargins(12, 0, 4, 0)
+        row.setSpacing(6)
+
+        self.band_label = ElidedLabel("")
+        self.band_label.setFont(getFont(13))
+        row.addWidget(self.band_label, 1)
+
+        self.band_button = PushButton()
+        self.band_button.setFixedHeight(28)
+        self.band_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.band_button.clicked.connect(lambda: self._close_band(True))
+        row.addWidget(self.band_button)
+
+        close = TransparentToolButton(FluentIcon.CLOSE)
+        close.setFixedSize(28, 28)
+        close.setCursor(Qt.CursorShape.PointingHandCursor)
+        close.setToolTip("Закрити")
+        close.setAccessibleName("Закрити")
+        close.clicked.connect(lambda: self._close_band(False))
+        row.addWidget(close)
+
+        # (що показати, що зробити після закриття смужки), або None
+        self._band_actions = None
+        self.band.hide()
+
+        return self.band
+
+    def _make_message(self):
+        """Повідомлення про результат дії: над нижніми кнопками, поверх списку."""
+
+        self.message = QLabel(self)
+        self.message.setObjectName("popupMessage")
+        self.message.setTextFormat(Qt.TextFormat.PlainText)
+        self.message.setWordWrap(True)
+        self.message.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents
+        )
+        self.message.hide()
+
+        self._message_timer = QTimer(self)
+        self._message_timer.setSingleShot(True)
+        self._message_timer.timeout.connect(self.message.hide)
+
+    def _make_dialog_page(self):
+        """Сторінка-питання з двома кнопками замість нижніх."""
+
+        self.dialog_page = QWidget()
+        layout = QVBoxLayout(self.dialog_page)
+        layout.setContentsMargins(SIDE_MARGIN, 0, SIDE_MARGIN, BOTTOM_MARGIN)
+        layout.setSpacing(4)
+
+        self.dialog_title = ElidedLabel("")
+        self.dialog_title.setFont(getFont(18, QFont.Weight.DemiBold))
+        self.dialog_title.setFixedHeight(HEADER_HEIGHT)
+        layout.addWidget(self.dialog_title)
+
+        self.dialog_text = QLabel()
+        self.dialog_text.setTextFormat(Qt.TextFormat.PlainText)
+        self.dialog_text.setWordWrap(True)
+        self.dialog_text.setAlignment(Qt.AlignmentFlag.AlignTop)
+
+        # Довгий текст прокручується
+        scroll = QScrollArea()
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        scroll.viewport().setAutoFillBackground(False)
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(self.dialog_text)
+        self.dialog_text.setAutoFillBackground(False)
+        layout.addWidget(scroll, 1)
+
+        self.stackedWidget.addWidget(self.dialog_page)
+
+        self._dialog_action = None
+        self._dialog_return = None
+
+    # -------------------------
+    # Сторінки
+    # -------------------------
+
+    def nav_page(self, page):
+        """Кнопка внизу, до якої належить сторінка; None — жодна."""
+        return None
+
+    def page_height(self, page):
+        """Бажана висота віконця для сторінки."""
+        return PAGE_HEIGHT
+
+    def shows_band(self, page):
+        """Чи може на цій сторінці бути смужка «Що нового»."""
+        return False
+
+    def switchTo(self, page):
+
+        # Пішли зі сторінки-питання інакше, ніж кнопкою: відповіді немає
+        if page is not self.dialog_page:
+            self._dialog_action = None
+
+        self.stackedWidget.setCurrentWidget(page)
+        self.footer.setCurrentIndex(1 if page is self.dialog_page else 0)
+
+        selected = self.nav_page(page)
+
+        for button in (self.devices_nav, self.settings_nav):
+            button.setChecked(button is selected)
+
+        self.message.hide()
+        self.fit_to_page()
+
+    def ask(self, title, text, yes, no, action):
+        """Питання на окремій сторінці. action(True/False) — після відповіді."""
+
+        current = self.stackedWidget.currentWidget()
+
+        if current is not self.dialog_page:
+            self._dialog_return = current
+
+        self.dialog_title.setText(title)
+        self.dialog_title.setToolTip(title)
+        self.dialog_text.setText(text)
+        self.dialog_yes.setText(yes)
+        self.dialog_no.setText(no)
+
+        self.switchTo(self.dialog_page)
+        self._dialog_action = action
+
+    def _close_dialog(self, answer):
+
+        action, self._dialog_action = self._dialog_action, None
+        self.switchTo(self._dialog_return)
+
+        if action is not None and answer is not None:
+            action(answer)
+
+    def show_band(self, text, button, opened, closed):
+        """opened: натиснули кнопку; closed: після будь-якого закриття."""
+
+        self.band_label.setText(text)
+        self.band_label.setToolTip(text)
+        self.band_button.setText(button)
+        self._band_actions = (opened, closed)
+        self.fit_to_page()
+
+    def _close_band(self, open_it):
+
+        opened, closed = self._band_actions
+        self._band_actions = None
+        self.fit_to_page()
+        closed()
+
+        if open_it:
+            opened()
+
+    def show_message(self, text, error=False, duration=4000):
+        """Повідомлення внизу. Повертає False, якщо віконце сховане."""
+
+        if not self.isVisible():
+            return False
+
+        self.message.setProperty("error", error)
+        self.message.style().unpolish(self.message)
+        self.message.style().polish(self.message)
+
+        self.message.setText(text)
+        self._place_message()
+        self.message.show()
+        self.message.raise_()
+        self._message_timer.start(duration)
+
+        return True
+
+    def _place_message(self):
+
+        width = self.width() - 2 * (SIDE_MARGIN + 1)
+        height = max(BAND_HEIGHT, self.message.heightForWidth(width))
+
+        self.message.setGeometry(
+            SIDE_MARGIN + 1,
+            self.height() - FOOTER_HEIGHT - 1 - 8 - height,
+            width, height
+        )
+
+    # -------------------------
+    # Місце на екрані
+    # -------------------------
+
+    def fit_to_page(self):
+        """Розмір під поточну сторінку; віконце лишається біля значка."""
+
+        page = self.stackedWidget.currentWidget()
+
+        band = self._band_actions is not None and self.shows_band(page)
+        self.band.setVisible(band)
+
+        anchor = self._anchor or clock_corner(QGuiApplication.primaryScreen())
+        screen = (
+            QGuiApplication.screenAt(anchor) or QGuiApplication.primaryScreen()
+        )
+        available = screen.availableGeometry()
+
+        height = self.page_height(page) + (BAND_HEIGHT + 8 if band else 0)
+        height = min(height, PAGE_HEIGHT, available.height() - 2 * EDGE_GAP)
+
+        self.setFixedSize(POPUP_WIDTH, height)
+        self.move(popup_position(anchor, self.size(), available))
+
+        if self.message.isVisible():
+            self._place_message()
+
+    def open_at(self, page, anchor=None):
+        """Показує сторінку біля точки anchor, а без неї — біля годинника."""
+
+        self._anchor = anchor
+        self.switchTo(page)
+
+        if not self.isVisible():
+            self._was_active = False
+            self._menu_open = False
+            # Кнопку, якою віконце відкрили, ще можуть тримати
+            self._mouse_down = True
+            self.show()
+
+        self.raise_()
+        self.activateWindow()
+        # Esc має працювати одразу, а жодна кнопка — не бути виділеною
+        self.setFocus()
+        self._watch_timer.start()
+
+    # -------------------------
+    # Закриття
+    # -------------------------
+
+    def is_busy(self):
+        """Триває дія, яку не можна сховати випадковим кліком повз віконце."""
+        return self.stackedWidget.currentWidget() is self.dialog_page
+
+    def tray_icon_rects(self):
+        """Де на екрані стоять значки програми в треї."""
+        return []
+
+    def close_by_click(self):
+
+        if self.is_busy() or not self.isVisible():
+            return
+
+        if mouse_pressed(VK_LBUTTON) and any(
+            rect.contains(QCursor.pos()) for rect in self.tray_icon_rects()
+        ):
+            self._ignore_icon_click = True
+            self._release_timer.start()
+
+        self.hide()
+
+    def take_icon_click(self):
+        """False, якщо цей клік по значку вже закрив віконце."""
+
+        ignore = self._ignore_icon_click
+        self._ignore_icon_click = False
+        self._release_timer.stop()
+
+        return not ignore
+
+    def _watch_release(self):
+
+        if mouse_pressed(VK_LBUTTON):
+            return
+
+        # Кнопку могли відпустити вже не над значком: тоді кліку не буде
+        self._release_timer.stop()
+        QTimer.singleShot(ICON_CLICK_WAIT_MS, self._forget_icon_click)
+
+    def _forget_icon_click(self):
+        if not self._release_timer.isActive():
+            self._ignore_icon_click = False
+
+    def _watch_mouse(self):
+        """Клік поза віконцем. Про нього Windows повідомляє не завжди:
+        якщо віконце відкрилося без фокуса, втрачати йому нічого."""
+
+        if self.isActiveWindow():
+            self._was_active = True
+
+        menu_was_open = self._menu_open
+        self._menu_open = QApplication.activePopupWidget() is not None
+
+        was_down = self._mouse_down
+        self._mouse_down = mouse_pressed(VK_LBUTTON, VK_RBUTTON)
+
+        # Такий клік лише закриває меню, а не віконце
+        if menu_was_open or self._menu_open:
+            return
+
+        if (
+            self._mouse_down and not was_down
+            and not self.geometry().contains(QCursor.pos())
+        ):
+            self.close_by_click()
+
+    def _on_focus_lost(self):
+        # Фокус могло забрати й наше власне меню
+        if self._was_active and foreground_is_foreign():
+            self.close_by_click()
+
+    def event(self, event):
+
+        if event.type() == QEvent.Type.WindowDeactivate:
+            QTimer.singleShot(0, self._on_focus_lost)
+
+        return super().event(event)
+
+    def keyPressEvent(self, event):
+
+        if event.key() != Qt.Key.Key_Escape:
+            super().keyPressEvent(event)
+
+        elif self.stackedWidget.currentWidget() is self.dialog_page:
+            self._close_dialog(None)
+
+        else:
+            self.hide()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._watch_timer.stop()
+        self.message.hide()
+
+    # -------------------------
+    # Вигляд
+    # -------------------------
+
+    def _round_corners(self):
+        """Windows 11 сама заокруглює вікно й додає йому тінь."""
+
+        if is_windows_11():
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                wintypes.HWND(int(self.winId())),
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                ctypes.byref(ctypes.c_int(DWMWCP_ROUND)), 4
+            )
+
+    def style_popup(self, theme, colors):
+
+        self._background = QColor(colors["background"])
+        self._border = QColor(colors["border"])
+        self.update()
+
+        for button in (self.devices_nav, self.settings_nav):
+            button.set_colors(colors)
+
+        self.new_version_mark.set_colors(colors["notice"], colors["card"])
+        self.new_version_mark.move(self.settings_nav.mark_position())
+
+        self.footer.setStyleSheet(f"""
+            #popupFooter {{
+                background-color: {colors['card']};
+                border-top: 1px solid {colors['border']};
+                border-bottom-left-radius: {POPUP_RADIUS - 1}px;
+                border-bottom-right-radius: {POPUP_RADIUS - 1}px;
+            }}
+        """)
+        self.band.setStyleSheet(f"""
+            #popupBand {{
+                background-color: {colors['card']};
+                border: 1px solid {colors['border']};
+                border-radius: 8px;
+            }}
+        """)
+        self.band_label.set_color(colors["text"])
+
+        self.message.setStyleSheet(f"""
+            #popupMessage {{
+                color: {colors['text']};
+                background-color: {colors['hover']};
+                border: 1px solid {colors['border']};
+                border-radius: 8px;
+                padding: 8px 12px;
+                font-size: 13px;
+            }}
+            #popupMessage[error="true"] {{
+                background-color: {battery_fill(0, theme)};
+            }}
+        """)
+
+        self.dialog_title.set_color(colors["text"])
+        self.dialog_text.setStyleSheet(
+            f"color: {colors['text']}; font-size: 14px; background: transparent;"
+        )
+        self.dialog_page.setStyleSheet("QScrollArea { background: transparent; }")
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.new_version_mark.move(self.settings_nav.mark_position())
 
     def paintEvent(self, event):
 
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        painter.setPen(QPen(self.border, 1))
-        painter.setBrush(self.background)
+        painter.setPen(QPen(self._border, 1))
+        painter.setBrush(self._background)
         painter.drawRoundedRect(
             QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5),
             POPUP_RADIUS, POPUP_RADIUS
         )
-
-
-class TrayPopup(QWidget):
-
-    # Натиснули «Відкрити»
-    open_requested = Signal()
-
-    # Натиснули значок налаштувань у заголовку
-    settings_requested = Signal()
-
-    def __init__(self):
-
-        # Без батьківського вікна: стиль головного вікна на нього не діє
-        super().__init__(
-            None,
-            Qt.WindowType.Popup
-            | Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.NoDropShadowWindowHint
-        )
-
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setFixedWidth(POPUP_WIDTH)
-
-        self._closed_at = 0.0
-
-        root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-
-        self.card = PopupSurface()
-        root.addWidget(self.card)
-
-        self.card_layout = QVBoxLayout(self.card)
-        self.card_layout.setContentsMargins(8, 8, 8, 8)
-        self.card_layout.setSpacing(8)
-
-    # -------------------------
-    # Повторне відкриття
-    # -------------------------
-
-    def hideEvent(self, event):
-        self._closed_at = time.monotonic()
-        super().hideEvent(event)
-
-    def recently_closed(self):
-        return time.monotonic() - self._closed_at < REOPEN_PAUSE_S
-
-    # -------------------------
-    # Вміст
-    # -------------------------
-
-    def _clear_layout(self, layout):
-
-        while layout.count():
-            item = layout.takeAt(0)
-
-            widget = item.widget()
-
-            if widget is not None:
-                widget.setParent(None)
-                widget.deleteLater()
-
-            elif item.layout() is not None:
-                self._clear_layout(item.layout())
-
-    def _icon_label(self, pixmap, size):
-
-        label = QLabel()
-        label.setFixedSize(size, size)
-        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        label.setPixmap(pixmap)
-        label.setStyleSheet("background: transparent;")
-
-        return label
-
-    def show_devices(
-        self,
-        devices,
-        colors,
-        theme,
-        cursor=None,
-        updated_text="",
-        update_failed=False,
-        settings_tip="Налаштування",
-        new_version=False,
-    ):
-        """Будує вміст і показує віконце біля курсора.
-
-        devices: список {"name", "kind", "battery"} підключених пристроїв.
-        colors: словник кольорів теми (THEMES[...]).
-        theme: ключ теми ("dark", "light", "copper") — для кольорів заряду.
-        updated_text: напис угорі, наприклад «Оновлено о 12:31».
-        update_failed: останнє оновлення не вдалося: напис виділяємо, заряд сірий.
-        settings_tip: підказка шестерні.
-        new_version: вийшла нова версія, на шестерні стоїть знак оклику.
-        """
-
-        dpr = self.devicePixelRatioF()
-
-        self.card.background = QColor(colors["popup"])
-        self.card.border = QColor(colors["border"])
-
-        self.card.setStyleSheet(f"""
-            QLabel {{ background: transparent; color: {colors['text']}; }}
-        """)
-
-        self._clear_layout(self.card_layout)
-
-        # Заголовок: час оновлення й кнопка налаштувань
-        header = QHBoxLayout()
-        header.setContentsMargins(4, 0, 0, 0)
-        header.setSpacing(8)
-
-        updated = QLabel(updated_text or "")
-        updated.setWordWrap(True)
-        updated_color = (
-            battery_color(0, theme) if update_failed else colors["secondary"]
-        )
-        updated.setStyleSheet(f"color: {updated_color}; font-size: 12px;")
-        header.addWidget(updated, 1)
-
-        settings_button = QToolButton()
-        settings_button.setToolTip(settings_tip)
-        settings_button.setAccessibleName(settings_tip)
-        settings_button.setFixedSize(32, 32)
-        # Той самий значок, що й у кнопки «Налаштування» у вікні програми
-        settings_button.setIcon(
-            FluentIcon.SETTING.icon(color=QColor(colors["text"]))
-        )
-        settings_button.setIconSize(QSize(16, 16))
-        settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        settings_button.setStyleSheet(f"""
-            QToolButton {{
-                background: transparent;
-                border: none;
-                border-radius: 6px;
-            }}
-            QToolButton:hover {{ background-color: {colors['hover']}; }}
-        """)
-        settings_button.clicked.connect(self._on_settings)
-        header.addWidget(settings_button)
-
-        if new_version:
-            mark = NoticeMark(16, True, settings_button)
-            mark.set_colors(colors["notice"], colors["popup"])
-            mark.move(16, 0)
-
-        self.card_layout.addLayout(header)
-
-        # Пристрої
-        if devices:
-            self.card_layout.addWidget(
-                self._device_list(devices, colors, theme, dpr, update_failed)
-            )
-
-        else:
-
-            empty = QLabel("Немає підключених пристроїв")
-            empty.setFixedHeight(ROW_HEIGHT)
-            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            empty.setStyleSheet(
-                f"color: {colors['secondary']}; font-size: 13px;"
-            )
-            self.card_layout.addWidget(empty)
-
-        open_button = QPushButton("Відкрити")
-        open_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        open_button.setMinimumHeight(32)
-        open_button.setStyleSheet(f"""
-            QPushButton {{
-                color: {colors['text']};
-                background-color: {colors['background']};
-                border: 1px solid {colors['border']};
-                border-radius: 6px;
-                padding: 0 14px;
-                font-size: 13px;
-                font-weight: 600;
-            }}
-            QPushButton:hover {{
-                background-color: {colors['hover']};
-            }}
-        """)
-        open_button.clicked.connect(self._on_open)
-        self.card_layout.addWidget(open_button)
-
-        # Попередній вміст міг бути вищим: спершу перераховуємо розміри
-        self.card_layout.activate()
-        self.adjustSize()
-
-        # Позиція біля курсора
-        cursor = cursor if cursor is not None else QCursor.pos()
-        screen = QGuiApplication.screenAt(cursor) or QGuiApplication.primaryScreen()
-
-        self.move(popup_position(cursor, self.size(), screen.availableGeometry()))
-        self.show()
-        self.raise_()
-
-    def _device_list(self, devices, colors, theme, dpr, stale):
-
-        content = QWidget()
-        content.setObjectName("popupList")
-        content.setStyleSheet("#popupList { background: transparent; }")
-
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(ROW_GAP)
-
-        for device in devices:
-            layout.addWidget(self._device_row(device, colors, theme, dpr, stale))
-
-        if len(devices) <= MAX_ROWS:
-            return content
-
-        # Праворуч місце для смуги прокрутки, щоб вона не закривала відсотки
-        layout.setContentsMargins(0, 0, 10, 0)
-
-        scroll = SmoothScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-        )
-        scroll.setStyleSheet("background: transparent; border: none;")
-        scroll.setWidget(content)
-        scroll.setFixedHeight(MAX_ROWS * (ROW_HEIGHT + ROW_GAP) - ROW_GAP)
-
-        return scroll
-
-    def _device_row(self, device, colors, theme, dpr, stale):
-
-        battery = device.get("battery")
-
-        row = BatteryRow(radius=8, strip=3)
-        row.setFixedHeight(ROW_HEIGHT)
-        row.set_state(battery, theme, background="background", stale=stale)
-
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(12, 0, 12, 0)
-        layout.setSpacing(10)
-
-        layout.addWidget(self._icon_label(
-            device_pixmap(device.get("kind", "other"), colors["text"], 20, dpr),
-            20
-        ))
-
-        name = ElidedLabel(device["name"], colors["text"])
-        font = name.font()
-        font.setPixelSize(14)
-        name.setFont(font)
-        layout.addWidget(name, 1)
-
-        if battery is None:
-            level = QLabel("Немає даних")
-            level.setStyleSheet(f"color: {colors['secondary']}; font-size: 13px;")
-        else:
-            level = QLabel(f"{battery}%")
-            level.setStyleSheet(
-                f"color: {colors['text']}; font-size: 20px; font-weight: 600;"
-            )
-
-        layout.addWidget(level)
-
-        return row
-
-    def _on_open(self):
-        self.hide()
-        self.open_requested.emit()
-
-    def _on_settings(self):
-        self.hide()
-        self.settings_requested.emit()

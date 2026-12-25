@@ -5,7 +5,7 @@ import logging
 
 from PySide6.QtCore import QRectF, QSize, Qt, QThread, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QLabel, QSizePolicy, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QSizePolicy, QWidget
 
 from app_theme import THEMES, battery_color, battery_fill
 from windows_device_manager import get_bluetooth_devices
@@ -203,3 +203,97 @@ class BatteryRow(QWidget):
             part = QPainterPath()
             part.addRect(QRectF(0, top, width, rect.height() - top))
             painter.fillPath(shape.intersected(part), color)
+
+
+class DeviceRow(BatteryRow):
+    """Рядок, який можна перетягнути мишею на інше місце в списку."""
+
+    # Рядок узяли; курсор пересунувся (зсув по вертикалі); рядок відпустили
+    drag_started = Signal()
+    drag_moved = Signal(int)
+    drag_finished = Signal()
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        self._movable = False
+        self._pressed_at = None
+        self._dragging = False
+        self._outline = None
+
+    def set_movable(self, movable):
+        """Єдиний рядок у групі переставляти нікуди."""
+
+        self._movable = movable
+
+        if movable:
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+        else:
+            self.unsetCursor()
+
+    def set_outline(self, color):
+        """Рамка рядка, який тягнуть; None — звичайний вигляд."""
+
+        self._outline = QColor(color) if color else None
+        self.update()
+
+    def mousePressEvent(self, event):
+
+        if self._movable and event.button() == Qt.MouseButton.LeftButton:
+            self._pressed_at = event.globalPosition().toPoint()
+
+    def mouseMoveEvent(self, event):
+
+        if self._pressed_at is None:
+            return
+
+        position = event.globalPosition().toPoint()
+
+        if not self._dragging:
+            # Випадкове тремтіння руки під час кліку — ще не перетягування
+            distance = (position - self._pressed_at).manhattanLength()
+
+            if distance < QApplication.startDragDistance():
+                return
+
+            self._dragging = True
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            self.drag_started.emit()
+
+        self.drag_moved.emit(position.y() - self._pressed_at.y())
+
+    def mouseReleaseEvent(self, event):
+
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+
+        self._pressed_at = None
+
+        if self._dragging:
+            self._dragging = False
+            self.set_movable(self._movable)
+            self.drag_finished.emit()
+
+    def paintEvent(self, event):
+
+        if self._outline is None:
+            super().paintEvent(event)
+            return
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        # Рядок без заливки пропускав би текст тих, над якими його несуть
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self._background)
+        painter.drawRoundedRect(self.rect(), self._radius, self._radius)
+        painter.end()
+
+        super().paintEvent(event)
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(self._outline, 1.5))
+        painter.drawRoundedRect(
+            QRectF(self.rect()).adjusted(1, 1, -1, -1), self._radius, self._radius
+        )

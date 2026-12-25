@@ -1,11 +1,11 @@
-# Малювання значка заряду для системного трею: згори значок пристрою, під ним
-# цифри заряду, а внизу смужка рівня кольором стану.
+# Малювання значка заряду для системного трею: згори значок пристрою кольором
+# рівня заряду, під ним цифри.
 
 import ctypes
 import logging
 import winreg
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -19,7 +19,7 @@ from PySide6.QtGui import (
 from app_theme import CRITICAL_LEVEL, THEMES, battery_color
 from device_icons import (
     DEFAULT_KIND,
-    LARGE_GLYPHS,
+    MEDIUM_GLYPHS,
     SMALL_GLYPHS,
     device_pixmap,
 )
@@ -38,126 +38,24 @@ TRAY_FONT_WEIGHT = QFont.Weight.Bold
 
 # Будова значка для кожного розміру (пікселі). Windows візьме потрібний під свій
 # DPI. Значок пристрою завжди вгорі, тож для нього досить набору й збільшення.
-# розмір: (набір, збільшення, верх цифр, висота цифр, верх смужки,
-#          висота смужки, заокруглення)
+# розмір: (набір, збільшення, верх цифр, висота цифр)
 TRAY_LAYOUTS = {
-    16: (SMALL_GLYPHS, 1, 7, 7, 15, 1, 0),
-    20: (SMALL_GLYPHS, 1, 7, 10, 18, 2, 1),
-    24: (LARGE_GLYPHS, 1, 11, 10, 22, 2, 1),
-    32: (SMALL_GLYPHS, 2, 14, 13, 29, 3, 1.5),
-    48: (LARGE_GLYPHS, 2, 22, 20, 44, 4, 2),
-    64: (SMALL_GLYPHS, 4, 28, 26, 58, 6, 3),
+    16: (MEDIUM_GLYPHS, 1, 9, 7),
+    20: (MEDIUM_GLYPHS, 1, 9, 11),
+    24: (SMALL_GLYPHS, 2, 13, 11),
+    32: (MEDIUM_GLYPHS, 2, 18, 14),
+    48: (MEDIUM_GLYPHS, 3, 27, 21),
+    64: (MEDIUM_GLYPHS, 4, 36, 28),
 }
 
-# Найкоротша видима заповнена частина смужки (частка розміру)
-TRAY_BAR_MIN = 0.125
+# Найменший значок (16 пікселів): у ньому кожна цифра займає цілі пікселі,
+# інакше згладжені краї розпливаються. Ширина цифр у пікселях
+SMALL_FONT_FAMILIES = ["Segoe UI", "Arial"]
+SMALL_DIGIT_WIDTH = 6
+SMALL_ONE_WIDTH = 4
 
-# Цифри для найменшого значка (16 пікселів): шрифт у ньому нечіткий
-PIXEL_DIGITS = {
-    "0": (
-        ".###.",
-        "##.##",
-        "##.##",
-        "##.##",
-        "##.##",
-        "##.##",
-        ".###.",
-    ),
-    "1": (
-        ".##",
-        "###",
-        ".##",
-        ".##",
-        ".##",
-        ".##",
-        ".##",
-    ),
-    "2": (
-        ".###.",
-        "##.##",
-        "...##",
-        "..##.",
-        ".##..",
-        "##...",
-        "#####",
-    ),
-    "3": (
-        ".###.",
-        "##.##",
-        "...##",
-        "..##.",
-        "...##",
-        "##.##",
-        ".###.",
-    ),
-    "4": (
-        "...##",
-        "..###",
-        ".####",
-        "##.##",
-        "#####",
-        "...##",
-        "...##",
-    ),
-    "5": (
-        "#####",
-        "##...",
-        "####.",
-        "...##",
-        "...##",
-        "##.##",
-        ".###.",
-    ),
-    "6": (
-        ".###.",
-        "##...",
-        "##...",
-        "####.",
-        "##.##",
-        "##.##",
-        ".###.",
-    ),
-    "7": (
-        "#####",
-        "...##",
-        "..##.",
-        "..##.",
-        ".##..",
-        ".##..",
-        ".##..",
-    ),
-    "8": (
-        ".###.",
-        "##.##",
-        "##.##",
-        ".###.",
-        "##.##",
-        "##.##",
-        ".###.",
-    ),
-    "9": (
-        ".###.",
-        "##.##",
-        "##.##",
-        ".####",
-        "...##",
-        "...##",
-        ".###.",
-    ),
-    "?": (
-        ".###.",
-        "##.##",
-        "...##",
-        "..##.",
-        "..##.",
-        ".....",
-        "..##.",
-    ),
-}
-
-# Фон порожньої частини смужки
-TRACK_ON_DARK = QColor(255, 255, 255, 60)
-TRACK_ON_LIGHT = QColor(0, 0, 0, 45)
+# «100» вужче, щоб уміститися: одиниця й два нулі з проміжками — 15 пікселів
+SMALL_HUNDRED_WIDTHS = (3, 5, 5)
 
 
 def taskbar_is_light():
@@ -287,42 +185,71 @@ def draw_bitmap(painter, rows, x, y, scale, color):
                 )
 
 
-def draw_pixel_digits(painter, text, size, top, color):
+def digits_path(text, families):
+    """Контур тексту: його межі точно по цифрах, без порожніх полів шрифту."""
 
-    width = sum(len(PIXEL_DIGITS[char][0]) for char in text) + len(text) - 1
-    x = (size - width) // 2
-
-    for char in text:
-        rows = PIXEL_DIGITS[char]
-        draw_bitmap(painter, rows, x, top, 1, color)
-        x += len(rows[0]) + 1
-
-
-def draw_font_digits(painter, text, size, top, height, color):
-
-    # Цифри як контур: межа точно по цифрах, без порожніх полів шрифту
     font = QFont()
-    font.setFamilies(TRAY_FONT_FAMILIES)
+    font.setFamilies(families)
     font.setWeight(TRAY_FONT_WEIGHT)
     font.setPixelSize(100)
 
     path = QPainterPath()
     path.addText(0, 0, font, text)
+
+    return path
+
+
+def draw_path(painter, path, x, y, scale_x, scale_y, color):
+    """Малює контур так, щоб його лівий верхній кут був у точці x, y."""
+
+    rect = path.boundingRect()
+
+    transform = QTransform()
+    transform.translate(x, y)
+    transform.scale(scale_x, scale_y)
+    transform.translate(-rect.x(), -rect.y())
+
+    painter.setBrush(color)
+    painter.drawPath(transform.map(path))
+
+
+def draw_small_digits(painter, text, size, top, height, color):
+
+    if text == "100":
+        widths = SMALL_HUNDRED_WIDTHS
+    else:
+        widths = [
+            SMALL_ONE_WIDTH if char == "1" else SMALL_DIGIT_WIDTH
+            for char in text
+        ]
+
+    x = (size - sum(widths) - len(widths) + 1) // 2
+
+    for char, width in zip(text, widths):
+        path = digits_path(char, SMALL_FONT_FAMILIES)
+        rect = path.boundingRect()
+
+        draw_path(
+            painter, path, x, top,
+            width / rect.width(), height / rect.height(), color
+        )
+        x += width + 1
+
+
+def draw_digits(painter, text, size, top, height, color):
+
+    path = digits_path(text, TRAY_FONT_FAMILIES)
     rect = path.boundingRect()
 
     # Найбільший розмір, за якого цифри вміщаються і в ширину, і у висоту
     scale = min(size * 0.98 / rect.width(), height / rect.height())
 
-    transform = QTransform()
-    transform.translate(
+    draw_path(
+        painter, path,
         (size - rect.width() * scale) / 2,
-        top + (height - rect.height() * scale) / 2
+        top + (height - rect.height() * scale) / 2,
+        scale, scale, color
     )
-    transform.scale(scale, scale)
-    transform.translate(-rect.x(), -rect.y())
-
-    painter.setBrush(color)
-    painter.drawPath(transform.map(path))
 
 
 def build_battery_pixmap(battery, size, light_taskbar, stale=False,
@@ -334,14 +261,13 @@ def build_battery_pixmap(battery, size, light_taskbar, stale=False,
     kind: тип пристрою з device_icons.
     """
 
-    (glyphs, glyph_scale, digits_top, digits_height,
-     bar_top, bar_height, radius) = TRAY_LAYOUTS[size]
+    glyphs, glyph_scale, digits_top, digits_height = TRAY_LAYOUTS[size]
 
     colors = taskbar_colors(light_taskbar)
 
     if battery is None:
         text = "?"
-        main_color = level_color = QColor(colors["secondary"])
+        level_color = digits_color = QColor(colors["secondary"])
 
     else:
         battery = min(battery, 100)
@@ -352,7 +278,7 @@ def build_battery_pixmap(battery, size, light_taskbar, stale=False,
             colors["secondary"] if stale
             else battery_color(battery, light_taskbar)
         )
-        main_color = (
+        digits_color = (
             level_color if stale or battery < CRITICAL_LEVEL
             else QColor(colors["text"])
         )
@@ -366,28 +292,13 @@ def build_battery_pixmap(battery, size, light_taskbar, stale=False,
     glyph = glyphs.get(kind, glyphs[DEFAULT_KIND])
     draw_bitmap(
         painter, glyph, (size - len(glyph[0]) * glyph_scale) // 2, 0,
-        glyph_scale, main_color
+        glyph_scale, level_color
     )
 
-    if size == 16:
-        draw_pixel_digits(painter, text, size, digits_top, main_color)
-    else:
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        draw_font_digits(
-            painter, text, size, digits_top, digits_height, main_color
-        )
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-    # Смужка: трек і заповнена частина
-    painter.setBrush(TRACK_ON_LIGHT if light_taskbar else TRACK_ON_DARK)
-    painter.drawRoundedRect(QRectF(0, bar_top, size, bar_height), radius, radius)
-
-    if battery:
-        filled = max(round(size * TRAY_BAR_MIN), round(size * battery / 100))
-
-        painter.setBrush(level_color)
-        painter.drawRoundedRect(
-            QRectF(0, bar_top, filled, bar_height), radius, radius
-        )
+    draw = draw_small_digits if size == 16 else draw_digits
+    draw(painter, text, size, digits_top, digits_height, digits_color)
 
     painter.end()
 

@@ -1,5 +1,5 @@
 # Сторінка "Налаштування": пороги сповіщень, тема оформлення,
-# прозорість вікна, віджет, перевірка оновлень і автозапуск разом із Windows.
+# віджет, перевірка оновлень і автозапуск разом із Windows.
 #
 # SettingsPageMixin підмішується в BluetoothMonitor (window.py).
 
@@ -27,25 +27,23 @@ from qfluentwidgets import (
     CaptionLabel,
     FluentIcon,
     IconWidget,
-    IndicatorPosition,
     PillPushButton,
     PushButton,
     Slider,
     SwitchButton,
-    TransparentToolButton,
 )
 from qfluentwidgets.common.font import getFont
 from qfluentwidgets.components.widgets.slider import SliderHandle
 
 import startup
 from app_theme import THEMES, battery_color, battery_fill
+from desktop_widget import ARC_SPAN, ARC_START, SIZE_PRESETS
 from page_devices import (
-    CONTENT_WIDTH,
     make_scroll_page,
     muted,
+    page_header,
     section_label,
     style_notice_button,
-    top_bar,
 )
 from page_search import style_disabled
 from update_install import UpdateError, can_install, start_install
@@ -56,7 +54,6 @@ from updates import (
     UpdateDownloader,
 )
 from widgets import NoticeMark
-from windows_version import is_windows_11
 
 # Назва теми в налаштуваннях -> ключ у THEMES
 THEME_KEYS = {
@@ -66,24 +63,32 @@ THEME_KEYS = {
 }
 DEFAULT_THEME = "Темна"
 
+# Розмір віджета: ключ у desktop_widget.SIZE_PRESETS -> назва, радіус і товщина дуги
+# на зразку (близько третини справжніх)
+WIDGET_SIZES = {
+    "small": ("Малий", 5.25, 2),
+    "medium": ("Середній", 7.25, 2.5),
+    "large": ("Великий", 10.25, 3),
+}
+
 SETTING_ROW_HEIGHT = 60
+
+# Відступ керування під назвою: значок і проміжок
+CONTROL_INDENT = 32
 
 UPDATE_HINT = "Нові версії виходять на GitHub"
 
 
-class ThemeSwatch(QAbstractButton):
-    """Кнопка вибору теми: маленький зразок вікна в її кольорах."""
+class Swatch(QAbstractButton):
+    """Кнопка вибору зі зразком: рамка, назва й позначка вибраного."""
 
     def __init__(self, name, parent=None):
         super().__init__(parent)
 
-        self._colors = THEMES[THEME_KEYS[name]]
-        self._theme = THEME_KEYS[name]
-        self._accent = QColor(self._colors["accent"])
-        self._border = QColor(self._colors["border"])
+        self._accent = QColor()
+        self._border = QColor()
 
         self.setText(name)
-        self.setAccessibleName(f"Тема: {name}")
         self.setCheckable(True)
         self.setFixedSize(96, 56)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -95,24 +100,22 @@ class ThemeSwatch(QAbstractButton):
         self._border = QColor(colors["border"])
         self.update()
 
-    def paintEvent(self, event):
+    def draw_frame(self, painter, background, text):
 
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        # Вибрана тема, а також зразок під курсором чи у фокусі клавіатури
-        active = self.isChecked() or self.underMouse() or self.hasFocus()
+        # Вибраний зразок, а також зразок під курсором чи у фокусі клавіатури
+        active = self.isEnabled() and (
+            self.isChecked() or self.underMouse() or self.hasFocus()
+        )
         width = 2 if active else 1
         edge = width / 2
 
         painter.setPen(QPen(self._accent if active else self._border, width))
-        painter.setBrush(QColor(self._colors["background"]))
+        painter.setBrush(QColor(background))
         painter.drawRoundedRect(
             QRectF(self.rect()).adjusted(edge, edge, -edge, -edge), 8, 8
         )
 
-        text = QColor(self._colors["text"])
-        painter.setPen(text)
+        painter.setPen(QColor(text))
         painter.setFont(getFont(12, QFont.Weight.DemiBold))
         painter.drawText(
             QRectF(9, 7, 66, 18),
@@ -121,7 +124,7 @@ class ThemeSwatch(QAbstractButton):
         )
 
         if self.isChecked():
-            pen = QPen(text, 1.6)
+            pen = QPen(QColor(text), 1.6)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
             painter.setPen(pen)
@@ -132,6 +135,26 @@ class ThemeSwatch(QAbstractButton):
             mark.lineTo(80, 19)
             mark.lineTo(86, 12.5)
             painter.drawPath(mark)
+
+
+class ThemeSwatch(Swatch):
+    """Кнопка вибору теми: маленький зразок вікна в її кольорах."""
+
+    def __init__(self, name, parent=None):
+        super().__init__(name, parent)
+
+        self._theme = THEME_KEYS[name]
+        self._colors = THEMES[self._theme]
+        self.setAccessibleName(f"Тема: {name}")
+
+    def paintEvent(self, event):
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        self.draw_frame(
+            painter, self._colors["background"], self._colors["text"]
+        )
 
         # Зменшений рядок-батарея
         bar = QRectF(9, 36, 78, 11)
@@ -148,10 +171,66 @@ class ThemeSwatch(QAbstractButton):
             painter.fillPath(shape.intersected(part), QColor(color))
 
 
-class SettingRow(QFrame):
-    """Рядок налаштувань: значок, назва з поясненням, праворуч — керування."""
+class SizeSwatch(Swatch):
+    """Кнопка вибору розміру віджета: його дуга, зменшена втричі."""
 
-    def __init__(self, icon, title, hint="", height=SETTING_ROW_HEIGHT):
+    def __init__(self, size, parent=None):
+
+        name, self._radius, self._width = WIDGET_SIZES[size]
+        super().__init__(name, parent)
+
+        self._colors = THEMES["dark"]
+        self._theme = "dark"
+        self.setAccessibleName(f"Розмір віджета: {name.lower()}")
+
+    def set_theme(self, theme):
+        self._theme = theme
+        self._colors = THEMES[theme]
+        self.set_colors(self._colors)
+
+    def paintEvent(self, event):
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        enabled = self.isEnabled()
+
+        self.draw_frame(
+            painter,
+            self._colors["background" if enabled else "card"],
+            self._colors["text" if enabled else "secondary"]
+        )
+
+        circle = QRectF(
+            48 - self._radius, 38 - self._radius,
+            2 * self._radius, 2 * self._radius
+        )
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        for percent, color in (
+            (100, self._colors["bar_bg"]),
+            (85, battery_color(85, self._theme) if enabled
+             else self._colors["secondary"]),
+        ):
+            pen = QPen(QColor(color), self._width)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            # Кути Qt рахує в 1/16 градуса
+            painter.drawArc(
+                circle, ARC_START * 16, -round(ARC_SPAN * 16 * percent / 100)
+            )
+
+
+class SettingRow(QFrame):
+    """Картка налаштувань: значок, назва з поясненням і керування.
+
+    row — рядок, де керування праворуч; under — місце під назвою (stacked=True)
+    для керування, яке праворуч не вміщується.
+    """
+
+    def __init__(
+        self, icon, title, hint="", height=SETTING_ROW_HEIGHT, stacked=False
+    ):
         super().__init__()
 
         self.setObjectName("settingRow")
@@ -161,9 +240,21 @@ class SettingRow(QFrame):
         self.icon_widget = IconWidget(icon)
         self.icon_widget.setFixedSize(20, 20)
 
-        self.row = QHBoxLayout(self)
-        self.row.setContentsMargins(16, 0, 16, 0)
-        self.row.setSpacing(14)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(12, *((10, 12, 10) if stacked else (0, 12, 0)))
+        outer.setSpacing(0)
+
+        self.row = QHBoxLayout()
+        self.row.setSpacing(12)
+        outer.addLayout(self.row)
+
+        if stacked:
+            self.under = QHBoxLayout()
+            self.under.setContentsMargins(CONTROL_INDENT, 0, 0, 0)
+            self.under.setSpacing(8)
+            outer.addStretch()
+            outer.addLayout(self.under)
+
         self.row.addWidget(self.icon_widget)
 
         text = QVBoxLayout()
@@ -174,12 +265,12 @@ class SettingRow(QFrame):
 
         if hint:
             self.hint_label = muted(CaptionLabel(hint))
+            self.hint_label.setWordWrap(True)
             text.addWidget(self.hint_label)
 
         text.addStretch()
 
-        self.row.addLayout(text)
-        self.row.addStretch(1)
+        self.row.addLayout(text, 1)
 
     def set_colors(self, colors):
         self.icon_widget.setIcon(
@@ -244,7 +335,9 @@ class ThemedSlider(Slider):
             QRectF(margin, top, self.grooveLength, 4), 2, 2
         )
 
-        painter.setBrush(QColor(self.colors["accent"]))
+        painter.setBrush(QColor(
+            self.colors["accent" if self.isEnabled() else "secondary"]
+        ))
         painter.drawRoundedRect(
             QRectF(margin, top, center - margin, 4), 2, 2
         )
@@ -272,34 +365,21 @@ class SettingsPageMixin:
     def init_settings_page(self):
 
         self.settings_scroll, layout = make_scroll_page(
-            self.settings_page, CONTENT_WIDTH
+            self.settings_page, page_header("Налаштування")
         )
         self.settings_layout = layout
-        layout.setSpacing(18)
-
-        self.back_button = TransparentToolButton(FluentIcon.LEFT_ARROW)
-        self.back_button.setFixedSize(32, 32)
-        self.back_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.back_button.setToolTip("Назад")
-        self.back_button.setAccessibleName("Назад")
-        self.back_button.clicked.connect(
-            lambda: self.switchTo(self.dashboard)
-        )
-
-        layout.addLayout(top_bar("Налаштування", back=self.back_button))
+        layout.setSpacing(16)
 
         notify_row = self.make_notify_row()
         theme_row = self.make_theme_row()
-        transparency_row = self.make_transparency_row()
         widget_row = self.make_widget_row()
+        size_row = self.make_widget_size_row()
         update_row = self.make_update_row()
         startup_row = self.make_startup_row()
 
         layout.addLayout(settings_group("Сповіщення", [notify_row]))
-        layout.addLayout(settings_group(
-            "Оформлення", [theme_row, transparency_row]
-        ))
-        layout.addLayout(settings_group("Віджет", [widget_row]))
+        layout.addLayout(settings_group("Оформлення", [theme_row]))
+        layout.addLayout(settings_group("Віджет", [widget_row, size_row]))
 
         # Окремим віджетом, бо група змінює місце (див. arrange_settings_page)
         self.update_group = QWidget()
@@ -313,8 +393,8 @@ class SettingsPageMixin:
 
         # Рядки, яким задаємо кольори теми
         self.setting_rows = [
-            notify_row, theme_row, transparency_row, widget_row, update_row,
-            startup_row
+            notify_row, theme_row, widget_row, size_row, update_row,
+            startup_row,
         ]
 
         layout.addStretch()
@@ -328,17 +408,12 @@ class SettingsPageMixin:
         if self.settings_page.isVisible():
             return
 
-        # 0 — заголовок сторінки
-        index = 1 if self.new_version else self.update_group_index
+        index = 0 if self.new_version else self.update_group_index
         self.settings_layout.removeWidget(self.update_group)
         self.settings_layout.insertWidget(index, self.update_group)
 
         if self.new_version:
             self.settings_scroll.verticalScrollBar().setValue(0)
-
-    def open_settings_page(self):
-        self.arrange_settings_page()
-        self.switchTo(self.settings_page)
 
     def make_notify_row(self):
         """Пороги сповіщень про низький заряд: чотири кнопки-перемикачі."""
@@ -346,11 +421,9 @@ class SettingsPageMixin:
         row = SettingRow(
             FluentIcon.RINGER,
             "Сповіщення про низький заряд",
-            "Коли заряд опускається до порогу"
+            "Коли заряд опускається до порогу",
+            height=104, stacked=True
         )
-
-        buttons = QHBoxLayout()
-        buttons.setSpacing(6)
 
         # Поріг -> кнопка; їх читає check_battery_notifications
         self.notify_buttons = {}
@@ -362,7 +435,7 @@ class SettingsPageMixin:
             (5, "Майже розряджено"),
         ):
             button = PillPushButton(f"{level}%")
-            button.setFixedSize(52, 32)
+            button.setFixedSize(72, 32)
             button.setToolTip(hint)
             button.setAccessibleName(f"Сповіщати за {level}% заряду")
             button.setCheckable(True)
@@ -376,18 +449,15 @@ class SettingsPageMixin:
                 )
             )
             self.notify_buttons[level] = button
-            buttons.addWidget(button)
+            row.under.addWidget(button)
 
-        row.row.addLayout(buttons)
+        row.under.addStretch()
 
         return row
 
     def make_theme_row(self):
 
-        row = SettingRow(FluentIcon.PALETTE, "Тема програми", height=76)
-
-        swatches = QHBoxLayout()
-        swatches.setSpacing(8)
+        row = SettingRow(FluentIcon.PALETTE, "Тема програми", height=110, stacked=True)
 
         group = QButtonGroup(self)
         current = self.settings.value("theme", DEFAULT_THEME)
@@ -403,9 +473,9 @@ class SettingsPageMixin:
             )
             group.addButton(swatch)
             self.theme_swatches[name] = swatch
-            swatches.addWidget(swatch)
+            row.under.addWidget(swatch)
 
-        row.row.addLayout(swatches)
+        row.under.addStretch()
 
         return row
 
@@ -427,7 +497,8 @@ class SettingsPageMixin:
         # Триває завантаження: результати фонової перевірки чекають
         self.updating = False
 
-        self.update_button = PushButton("Перевірити оновлення")
+        self.update_button = PushButton("Перевірити")
+        self.update_button.setAccessibleName("Перевірити оновлення")
         self.update_button.setFixedHeight(32)
         self.update_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.update_button.clicked.connect(self.on_update_clicked)
@@ -492,7 +563,7 @@ class SettingsPageMixin:
 
         if had_version:
             self.set_new_version("")
-            self.update_button.setText("Перевірити оновлення")
+            self.update_button.setText("Перевірити")
 
         if had_version or not self.update_checker.quiet:
             self.finish_update_check("У вас найновіша версія")
@@ -552,11 +623,15 @@ class SettingsPageMixin:
         self.update_button.setEnabled(True)
 
     def make_switch(self, checked, on_changed):
-        """Перемикач із підписом «Увімкнено/Вимкнено» ліворуч, як у Windows 11."""
+        """Перемикач без підпису: стан видно з його вигляду."""
 
-        switch = SwitchButton(indicatorPos=IndicatorPosition.RIGHT)
-        switch.setOnText("Увімкнено")
-        switch.setOffText("Вимкнено")
+        switch = SwitchButton()
+        switch.setOnText("")
+        switch.setOffText("")
+        # Лише сам перемикач: порожній підпис теж займав би місце
+        switch.label.hide()
+        switch.setSpacing(0)
+        switch.setFixedWidth(switch.indicator.width() + 4)
         switch.setChecked(checked)
         switch.checkedChanged.connect(on_changed)
 
@@ -578,6 +653,81 @@ class SettingsPageMixin:
 
         return row
 
+    def make_widget_size_row(self):
+        """Три готові розміри, а під ними повзунок від малого до великого."""
+
+        row = SettingRow(
+            FluentIcon.ZOOM, "Розмір віджета", height=146, stacked=True
+        )
+
+        # Ключ розміру -> його зразок
+        self.size_swatches = {}
+
+        for size, value in SIZE_PRESETS.items():
+            swatch = SizeSwatch(size)
+            swatch.setEnabled(self.widget_enabled())
+            swatch.clicked.connect(
+                lambda _=False, value=value: self.choose_widget_size(value)
+            )
+            self.size_swatches[size] = swatch
+            row.under.addWidget(swatch)
+
+        row.under.addStretch()
+
+        self.size_slider = ThemedSlider(self.theme_colors())
+        self.size_slider.setRange(0, 100)
+        self.size_slider.setValue(self.widget_size())
+        self.size_slider.setEnabled(self.widget_enabled())
+        self.size_slider.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.size_slider.setAccessibleName("Розмір віджета від 0 до 100")
+
+        # Ширина під «100», щоб повзунок не зсувався від зміни числа
+        self.size_value_label = QLabel()
+        self.size_value_label.setFixedWidth(32)
+        self.size_value_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+
+        line = QHBoxLayout()
+        line.setContentsMargins(CONTROL_INDENT, 0, 0, 0)
+        line.setSpacing(8)
+        line.addWidget(self.size_slider, 1)
+        line.addWidget(self.size_value_label)
+        row.layout().addSpacing(12)
+        row.layout().addLayout(line)
+
+        self.show_widget_size()
+        self.size_slider.valueChanged.connect(self.on_widget_size_changed)
+
+        return row
+
+    def choose_widget_size(self, value):
+        """Клік по готовому розміру пересуває повзунок."""
+
+        self.size_slider.setValue(value)
+        # Повзунок міг уже стояти там, а клік зняв позначку зі зразка
+        self.show_widget_size()
+
+    def on_widget_size_changed(self, value):
+        self.set_widget_size(value)
+        self.show_widget_size()
+
+    def show_widget_size(self):
+
+        value = self.size_slider.value()
+        self.size_value_label.setText(str(value))
+
+        for size, swatch in self.size_swatches.items():
+            swatch.setChecked(SIZE_PRESETS[size] == value)
+
+    def color_size_value(self):
+
+        color = "text" if self.widget_enabled() else "secondary"
+        self.size_value_label.setStyleSheet(
+            f"color: {self.theme_colors()[color]}; "
+            "font-size: 14px; font-weight: 600;"
+        )
+
     def make_startup_row(self):
 
         row = SettingRow(
@@ -589,60 +739,16 @@ class SettingsPageMixin:
         self.startup_checkbox = self.make_switch(
             self.is_startup_enabled(), self.toggle_startup
         )
+        self.startup_checkbox.setAccessibleName("Запускати разом із Windows")
         row.row.addWidget(self.startup_checkbox)
 
         return row
 
-    def make_transparency_row(self):
-
-        # У Windows 10 фон суцільний (див. apply_glass), тож повзунок вимкнено.
-        # Збережене значення не чіпаємо: воно діятиме після переходу на Windows 11
-        available = is_windows_11()
-
-        row = SettingRow(
-            FluentIcon.TRANSPARENT,
-            "Прозорість вікна",
-            "Картки лишаються непрозорими" if available
-            else "Доступна лише у Windows 11"
-        )
-
-        value = self.transparency() if available else 0
-
-        self.transparency_slider = ThemedSlider(self.theme_colors())
-        self.transparency_slider.setRange(0, 100)
-        self.transparency_slider.setValue(value)
-        self.transparency_slider.setEnabled(available)
-        # У вузькому вікні повзунок стискається, щоб число не обрізалося
-        self.transparency_slider.setMinimumWidth(100)
-        self.transparency_slider.setMaximumWidth(200)
-        self.transparency_slider.setAccessibleName("Прозорість вікна")
-
-        # Ширина під «100%», щоб повзунок не зсувався від зміни числа
-        self.transparency_value = QLabel(f"{value}%")
-        self.transparency_value.setFixedWidth(44)
-        self.transparency_value.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-        )
-
-        self.transparency_slider.valueChanged.connect(
-            self.on_transparency_changed
-        )
-
-        row.row.addWidget(self.transparency_slider, 100)
-        row.row.addWidget(self.transparency_value)
-
-        return row
-
-    def on_transparency_changed(self, value):
-        self.transparency_value.setText(f"{value}%")
-        self.apply_transparency(value)
-
     def apply_settings_theme(self):
-        """Кольори повзунка, значків і зразків тем для поточної теми."""
+        """Кольори значків і зразків для поточної теми."""
 
         c = self.theme_colors()
 
-        self.transparency_slider.set_colors(c)
         self.style_update_button()
         self.update_mark.set_colors(c["notice"], c["card"])
 
@@ -652,10 +758,11 @@ class SettingsPageMixin:
         for swatch in self.theme_swatches.values():
             swatch.set_colors(c)
 
-        self.transparency_value.setStyleSheet(
-            f"color: {c['text' if is_windows_11() else 'secondary']}; "
-            "font-size: 14px; font-weight: 600;"
-        )
+        for swatch in self.size_swatches.values():
+            swatch.set_theme(self.theme_key())
+
+        self.size_slider.set_colors(c)
+        self.color_size_value()
 
     def is_startup_enabled(self):
         return startup.is_startup_enabled()

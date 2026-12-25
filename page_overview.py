@@ -1,0 +1,178 @@
+# Огляд: короткий список підключених пристроїв, який відкриває ЛКМ
+# по значку в треї. Дії з пристроями — на сторінці «Пристрої».
+#
+# OverviewPageMixin підмішується в BluetoothMonitor (window.py).
+
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout
+
+from qfluentwidgets.common.font import getFont
+
+from app_theme import battery_color
+from device_icons import detect_device_type, device_pixmap
+from page_devices import make_scroll_page, page_header
+from tray_popup import BOTTOM_MARGIN, FOOTER_HEIGHT, HEADER_HEIGHT
+from widgets import BatteryRow, ElidedLabel
+
+ROW_HEIGHT = 48
+ROW_GAP = 6
+
+# Якщо пристроїв більше, список прокручується
+MAX_ROWS = 6
+
+
+class OverviewPageMixin:
+
+    def init_overview(self):
+
+        self.overview_status = ElidedLabel("")
+        self.overview_status.setFont(getFont(12))
+
+        header = page_header(
+            "", self.overview_status, (self.make_refresh_button(),)
+        )
+        self.overview_scroll, layout = make_scroll_page(self.overview, header)
+        layout.setSpacing(ROW_GAP)
+
+        self.overview_empty = self.make_empty_row()
+        layout.addWidget(self.overview_empty)
+
+        self.overview_list = QVBoxLayout()
+        self.overview_list.setSpacing(ROW_GAP)
+        layout.addLayout(self.overview_list)
+        layout.addStretch()
+
+        # Що показано зараз: щоб не перебудовувати однаковий список
+        self.overview_state = None
+
+    def popup_devices(self):
+
+        # Підключені пристрої з останнього опитування, без повторів
+        devices = {}
+
+        for device in (self.last_devices or []):
+
+            if device.get("status") != "Connected":
+                continue
+
+            key = (
+                device.get("address")
+                or device.get("id")
+                or device.get("name")
+            )
+
+            if not key or key in devices:
+                continue
+
+            name = device.get("name") or "Невідомий пристрій"
+            battery = device.get("battery")
+
+            kind, _ = detect_device_type(name, device.get("kind"))
+
+            devices[key] = {
+                "name": name,
+                "kind": kind,
+                "battery": int(battery) if battery is not None else None,
+            }
+
+        # Найнижчий заряд угорі, пристрої без даних про заряд — унизу
+        return sorted(
+            devices.values(),
+            key=lambda item: (item["battery"] is None, item["battery"] or 0)
+        )
+
+    def overview_height(self):
+        """Висота віконця з оглядом: рівно під список."""
+
+        rows = min(self.overview_list.count(), MAX_ROWS)
+
+        if rows:
+            content = rows * (ROW_HEIGHT + ROW_GAP) - ROW_GAP
+        else:
+            content = self.overview_empty.height()
+
+        # 2 — рамка віконця
+        return HEADER_HEIGHT + content + BOTTOM_MARGIN + FOOTER_HEIGHT + 2
+
+    def render_overview(self):
+
+        devices = self.popup_devices()
+        theme = self.theme_key()
+        stale = bool(self.last_error)
+
+        state = (devices, theme, stale, self.devicePixelRatioF())
+
+        if state == self.overview_state:
+            return
+
+        self.overview_state = state
+
+        while self.overview_list.count():
+            row = self.overview_list.takeAt(0).widget()
+            row.hide()
+            row.deleteLater()
+
+        for device in devices:
+            self.overview_list.addWidget(
+                self.make_overview_row(device, theme, stale)
+            )
+
+        # До першого опитування ще невідомо, чи є пристрої
+        self.overview_empty.setVisible(
+            not devices and self.last_devices is not None
+        )
+
+        if self.stackedWidget.currentWidget() is self.overview:
+            self.fit_to_page()
+
+    def make_overview_row(self, device, theme, stale):
+
+        colors = self.theme_colors()
+        battery = device["battery"]
+
+        row = BatteryRow(radius=8, strip=3)
+        row.setFixedHeight(ROW_HEIGHT)
+        row.setToolTip(device["name"])
+        row.set_state(battery, theme, stale=stale)
+
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(12, 0, 14, 0)
+        layout.setSpacing(12)
+
+        icon = QLabel()
+        icon.setFixedSize(20, 20)
+        icon.setPixmap(device_pixmap(
+            device["kind"], colors["text"], 20, self.devicePixelRatioF()
+        ))
+        layout.addWidget(icon)
+
+        name = ElidedLabel(device["name"], colors["text"])
+        name.setFont(getFont(14))
+        layout.addWidget(name, 1)
+
+        if battery is None:
+            level = QLabel("Немає даних")
+            level.setStyleSheet(
+                f"color: {colors['secondary']}; font-size: 12px;"
+            )
+        else:
+            level = QLabel(f"{battery}%")
+            level.setStyleSheet(
+                f"color: {colors['text']}; font-size: 20px; font-weight: 600;"
+            )
+
+        layout.addWidget(level)
+
+        return row
+
+    def show_overview_status(self):
+
+        failed = bool(self.last_error)
+
+        self.overview_status.setText(
+            self.update_status_text() or "Оновлення пристроїв..."
+        )
+        self.overview_status.setToolTip(self.last_error)
+        self.overview_status.set_color(
+            battery_color(0, self.theme_key()) if failed
+            else self.theme_colors()["secondary"]
+        )

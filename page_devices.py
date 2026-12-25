@@ -21,14 +21,10 @@ from qfluentwidgets import (
     CaptionLabel,
     Action,
     FluentIcon,
-    InfoBar,
-    InfoBarPosition,
-    MessageBox,
     PrimaryPushButton,
     PushButton,
     SmoothScrollArea,
     RoundMenu,
-    TitleLabel,
     TransparentToolButton,
     setCustomStyleSheet,
 )
@@ -40,7 +36,13 @@ from bt_pairing import PairingThread, is_bluetooth_address
 from device_icons import DEFAULT_KIND, detect_device_type, device_pixmap
 from threads import start_thread
 from tray_icon import make_tray_icon, taskbar_is_light
-from widgets import BatteryRow, ElidedLabel, NoticeMark, WindowsMonitorThread
+from tray_popup import BOTTOM_MARGIN, HEADER_HEIGHT, SIDE_MARGIN
+from widgets import (
+    BatteryRow,
+    DeviceRow,
+    ElidedLabel,
+    WindowsMonitorThread,
+)
 
 # Як часто опитувати Windows про пристрої (мілісекунди).
 # Більше число дає менше навантаження у фоні, але повільніше оновлення заряду.
@@ -63,25 +65,21 @@ NOTIFY_RESET_MARGIN = 3
 # Висота рядка пристрою (пікселі): не залежить від розміру вікна
 DEVICE_ROW_HEIGHT = 64
 DISCONNECTED_ROW_HEIGHT = 48
+EMPTY_ROW_HEIGHT = 116
 
 # Скільки символів назви показувати в підказці трею
 TRAY_NAME_LENGTH = 80
 
-# Найбільша ширина вмісту сторінки: у широкому вікні він стоїть посередині
-CONTENT_WIDTH = 720
+def make_scroll_page(page, header):
+    """Прозора сторінка: нерухомий заголовок і прокручуваний вміст під ним.
 
-# З якої ширини вікна в заголовку вміщується кнопка «Оновити до …»
-NEW_VERSION_BUTTON_MIN_WIDTH = 660
-
-
-def make_scroll_page(page, max_width):
-    """Прозора прокручувана сторінка. Повертає (область, вертикальний layout).
-
-    max_width: найбільша ширина вмісту, ширше вікно центрує його.
+    Повертає (область прокрутки, вертикальний layout вмісту).
     """
 
     outer = QVBoxLayout(page)
     outer.setContentsMargins(0, 0, 0, 0)
+    outer.setSpacing(0)
+    outer.addWidget(header)
 
     scroll = SmoothScrollArea()
     scroll.setWidgetResizable(True)
@@ -90,23 +88,16 @@ def make_scroll_page(page, max_width):
     content = QWidget()
     content.setObjectName("pageContent")
 
-    # Фон не заливаємо: під сторінкою видно фон вікна
+    # Фон не заливаємо: під сторінкою видно фон віконця
     scroll.viewport().setAutoFillBackground(False)
     content.setAutoFillBackground(False)
     # Лише сама область: без назви стиль забрав би фон і в рядків на ній
     scroll.viewport().setObjectName("pageViewport")
     scroll.viewport().setStyleSheet("#pageViewport { background: transparent; }")
 
-    column = QWidget()
-    column.setMaximumWidth(max_width)
-
-    center = QHBoxLayout(content)
-    center.setContentsMargins(20, 4, 20, 20)
-    center.addWidget(column)
-
-    layout = QVBoxLayout(column)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(16)
+    layout = QVBoxLayout(content)
+    layout.setContentsMargins(SIDE_MARGIN, 0, SIDE_MARGIN, BOTTOM_MARGIN)
+    layout.setSpacing(8)
 
     scroll.setWidget(content)
     outer.addWidget(scroll)
@@ -155,23 +146,28 @@ def muted(label, size=None):
     return label
 
 
-def top_bar(title_text, subtitle_label=None, buttons=(), back=None):
+def page_header(title_text, subtitle_label=None, buttons=(), back=None):
     """Верхній рядок сторінки: «Назад», назва й підпис ліворуч, кнопки праворуч."""
 
-    row = QHBoxLayout()
-    row.setContentsMargins(0, 8, 0, 8)
+    header = QWidget()
+    header.setFixedHeight(HEADER_HEIGHT)
+
+    row = QHBoxLayout(header)
+    row.setContentsMargins(SIDE_MARGIN, 0, SIDE_MARGIN, 0)
     row.setSpacing(8)
 
     if back is not None:
         row.addWidget(back)
 
-    title = TitleLabel(title_text)
-    title.setFont(getFont(24, QFont.Weight.DemiBold))
-    row.addWidget(title)
+    if title_text:
+        title = QLabel(title_text)
+        title.setFont(getFont(18, QFont.Weight.DemiBold))
+        row.addWidget(title)
 
     if subtitle_label is not None:
         # Підпис стоїть біля нижнього краю назви
-        subtitle_label.setContentsMargins(4, 8, 0, 0)
+        if title_text:
+            subtitle_label.setContentsMargins(0, 4, 0, 0)
         row.addWidget(subtitle_label, 1)
     else:
         row.addStretch(1)
@@ -179,7 +175,7 @@ def top_bar(title_text, subtitle_label=None, buttons=(), back=None):
     for button in buttons:
         row.addWidget(button)
 
-    return row
+    return header
 
 
 def section_label(text):
@@ -218,31 +214,12 @@ def style_notice_button(button, colors):
 
 
 def settings_tooltip(new_version):
-    """Підказка шестерні у вікні й у віконці трею."""
+    """Підказка кнопки «Налаштування»."""
 
     if new_version:
         return f"Налаштування. Доступна версія {new_version}"
 
     return "Налаштування"
-
-
-def style_dialog(dialog, colors):
-    """Кольори теми для вікна бібліотеки: вона знає лише світлий і темний фон."""
-
-    dialog.widget.setStyleSheet(
-        f"#centerWidget {{ background-color: {colors['popup']}; "
-        f"border: 1px solid {colors['border']}; border-radius: 10px; }}"
-    )
-    dialog.buttonGroup.setStyleSheet(
-        f"QFrame {{ background-color: {colors['popup_footer']}; "
-        f"border: none; border-top: 1px solid {colors['border']}; "
-        "border-bottom-left-radius: 10px; border-bottom-right-radius: 10px; }"
-    )
-    dialog.cancelButton.setStyleSheet(
-        f"QPushButton {{ background-color: {colors['card']}; color: {colors['text']}; "
-        f"border: 1px solid {colors['border']}; border-radius: 6px; padding: 5px 12px; }}"
-        f"QPushButton:hover {{ background-color: {colors['hover']}; }}"
-    )
 
 
 class SectionToggle(QAbstractButton):
@@ -305,14 +282,17 @@ class DevicesPageMixin:
     def create_device_row(self, key, name, connected):
         """Рядок пристрою. Повертає (рядок, його віджети)."""
 
-        card = BatteryRow(radius=10, strip=4, dashed=not connected)
+        card = DeviceRow(radius=10, strip=4, dashed=not connected)
+        card.drag_started.connect(lambda: self.start_row_drag(key))
+        card.drag_moved.connect(self.move_dragged_row)
+        card.drag_finished.connect(self.finish_row_drag)
         card.setFixedHeight(
             DEVICE_ROW_HEIGHT if connected else DISCONNECTED_ROW_HEIGHT
         )
 
         row = QHBoxLayout(card)
-        row.setContentsMargins(16, 0, 10, 0)
-        row.setSpacing(14)
+        row.setContentsMargins(12, 0, 6, 0)
+        row.setSpacing(12)
 
         icon = QLabel()
         icon.setFixedSize(*((24, 24) if connected else (20, 20)))
@@ -346,7 +326,7 @@ class DevicesPageMixin:
             row.addWidget(name_label, 1)
 
             connect = PushButton("Підключити")
-            connect.setFixedHeight(32)
+            connect.setFixedSize(104, 32)
             connect.setCursor(Qt.CursorShape.PointingHandCursor)
             connect.setAccessibleName(f"Підключити {name}")
             connect.clicked.connect(
@@ -371,65 +351,25 @@ class DevicesPageMixin:
 
     def init_dashboard(self):
 
-        _scroll, layout = make_scroll_page(self.dashboard, CONTENT_WIDTH)
-        layout.setSpacing(8)
-
         # Час останнього оновлення біля заголовка
         self.windows_status = ElidedLabel("")
         self.windows_status.setFont(getFont(12))
 
-        self.refresh_button = TransparentToolButton()
-        self.refresh_button.setFixedSize(32, 32)
-        self.refresh_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.refresh_button.setToolTip("Оновити")
-        self.refresh_button.setAccessibleName("Оновити")
-
-        # Анімація значка
-        self.refresh_angle = 0
-
-        self.refresh_icon_timer = QTimer(self)
-        self.refresh_icon_timer.setInterval(60)
-        self.refresh_icon_timer.timeout.connect(
-            self.rotate_refresh_icon
-        )
-
-        self.set_refresh_icon()
-
-        self.refresh_button.clicked.connect(
-            self.refresh_now
-        )
-
-        self.settings_button = TransparentToolButton(FluentIcon.SETTING)
-        self.settings_button.setFixedSize(32, 32)
-        self.settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.settings_button.clicked.connect(self.open_settings_page)
-
-        # Нова версія: кнопка з текстом, а у вузькому вікні, де вона
-        # не вміщується, — знак на шестерні (див. show_update_notice)
-        self.new_version_button = PushButton()
-        self.new_version_button.setFixedHeight(32)
-        self.new_version_button.setFont(getFont(13, QFont.Weight.DemiBold))
-        self.new_version_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.new_version_button.clicked.connect(self.open_settings_page)
-
-        self.new_version_mark = NoticeMark(16, True, self.settings_button)
-        self.new_version_mark.move(16, 0)
-        self.show_update_notice()
-
         # Пошук і підключення нових пристроїв (сторінка «Додати пристрій»)
-        self.add_device_button = self.make_add_button()
+        self.add_device_button = self.make_add_button("Додати")
 
-        layout.addLayout(top_bar(
-            "Пристрої",
-            self.windows_status,
-            (
-                self.refresh_button, self.new_version_button,
-                self.settings_button, self.add_device_button
+        self.dashboard_scroll, layout = make_scroll_page(
+            self.dashboard,
+            page_header(
+                "Пристрої",
+                self.windows_status,
+                (self.make_refresh_button(), self.add_device_button)
             )
-        ))
+        )
 
         layout.addWidget(self.make_error_band())
-        layout.addWidget(self.make_empty_row())
+        self.empty_row = self.make_empty_row()
+        layout.addWidget(self.empty_row)
 
         # Контейнер рядків займає рівно стільки місця, скільки самі рядки:
         # вільне місце вікна лишається внизу сторінки, а не між блоками
@@ -473,14 +413,41 @@ class DevicesPageMixin:
         self.card_connected = {}
         self.card_devices = {}
 
+        # Рядок, який зараз тягнуть мишею: (ключ, порожнє місце в списку,
+        # початкове y разом із прокруткою), або None
+        self.row_drag = None
+
         # Дія з пристроєм у Windows, що виконується зараз
         self.unpair_thread = None
 
         layout.addStretch()
 
-    def make_add_button(self):
+    def make_refresh_button(self):
+        """Кнопка «Оновити»: є в огляді й на сторінці «Пристрої»."""
 
-        button = PrimaryPushButton(FluentIcon.ADD, "Додати пристрій")
+        button = TransparentToolButton()
+        button.setFixedSize(32, 32)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setToolTip("Оновити")
+        button.setAccessibleName("Оновити")
+        button.clicked.connect(self.refresh_now)
+        self.refresh_buttons.append(button)
+
+        return button
+
+    def init_refresh_animation(self):
+
+        self.refresh_buttons = []
+        self.refresh_angle = 0
+
+        self.refresh_icon_timer = QTimer(self)
+        self.refresh_icon_timer.setInterval(60)
+        self.refresh_icon_timer.timeout.connect(self.rotate_refresh_icon)
+
+    def make_add_button(self, text="Додати пристрій"):
+
+        button = PrimaryPushButton(FluentIcon.ADD, text)
+        button.setAccessibleName("Додати пристрій")
         button.setFixedHeight(32)
         button.setCursor(Qt.CursorShape.PointingHandCursor)
         button.clicked.connect(self.open_add_device_page)
@@ -495,8 +462,8 @@ class DevicesPageMixin:
         self.error_band.setFixedHeight(40)
 
         row = QHBoxLayout(self.error_band)
-        row.setContentsMargins(16, 0, 6, 0)
-        row.setSpacing(12)
+        row.setContentsMargins(12, 0, 6, 0)
+        row.setSpacing(10)
 
         self.error_label = ElidedLabel("")
         self.error_label.setFont(getFont(13))
@@ -513,33 +480,31 @@ class DevicesPageMixin:
         return self.error_band
 
     def make_empty_row(self):
-        """Рядок замість списку, коли нічого не підключено."""
+        """Картка замість списку, коли нічого не підключено."""
 
-        self.empty_row = BatteryRow(radius=10, strip=0, dashed=True)
-        self.empty_row.setFixedHeight(96)
+        card = BatteryRow(radius=10, strip=0, dashed=True)
+        card.setFixedHeight(EMPTY_ROW_HEIGHT)
 
-        row = QHBoxLayout(self.empty_row)
-        row.setContentsMargins(20, 0, 20, 0)
-        row.setSpacing(12)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(12, 0, 12, 0)
+        layout.setSpacing(2)
 
         title = CaptionLabel("Немає підключених пристроїв")
         title.setFont(getFont(15, QFont.Weight.DemiBold))
+        center = Qt.AlignmentFlag.AlignHCenter
 
-        text = QVBoxLayout()
-        text.setSpacing(2)
-        text.addStretch()
-        text.addWidget(title)
-        text.addWidget(muted(
+        layout.addStretch()
+        layout.addWidget(title, 0, center)
+        layout.addWidget(muted(
             CaptionLabel("Увімкніть пристрій або додайте новий"), 13
-        ))
-        text.addStretch()
+        ), 0, center)
+        layout.addSpacing(8)
+        layout.addWidget(self.make_add_button(), 0, center)
+        layout.addStretch()
 
-        row.addLayout(text, 1)
-        row.addWidget(self.make_add_button())
+        card.hide()
 
-        self.empty_row.hide()
-
-        return self.empty_row
+        return card
 
     def set_refresh_icon(self):
 
@@ -583,7 +548,11 @@ class DevicesPageMixin:
 
         self.refresh_icon_pixmap = pixmap
 
-        self.refresh_button.setIcon(QIcon(pixmap))
+        self.show_refresh_icon(pixmap)
+
+    def show_refresh_icon(self, pixmap):
+        for button in self.refresh_buttons:
+            button.setIcon(QIcon(pixmap))
 
     def rotate_refresh_icon(self):
         self.refresh_angle = (self.refresh_angle + 15) % 360
@@ -606,7 +575,7 @@ class DevicesPageMixin:
 
         painter.end()
 
-        self.refresh_button.setIcon(QIcon(rotated))
+        self.show_refresh_icon(rotated)
 
     def refresh_now(self):
         """Кнопка «Оновити»: одразу перечитує пристрої та їхній заряд."""
@@ -623,7 +592,7 @@ class DevicesPageMixin:
 
         self.refresh_icon_timer.stop()
         self.refresh_angle = 0
-        self.refresh_button.setIcon(QIcon(self.refresh_icon_pixmap))
+        self.show_refresh_icon(self.refresh_icon_pixmap)
 
     def refresh_windows_devices(self):
 
@@ -694,6 +663,10 @@ class DevicesPageMixin:
 
     def remove_device_card(self, key):
 
+        # Пристрій зник, поки його рядок тягнули
+        if self.row_drag is not None and self.row_drag[0] == key:
+            self.finish_row_drag(save=False)
+
         card = self.device_cards.pop(key)
 
         self.device_widgets.pop(key, None)
@@ -706,12 +679,30 @@ class DevicesPageMixin:
         card.hide()
         card.deleteLater()
 
+    def device_order(self):
+        """Порядок, який задав користувач: ключі address_key, або []."""
+
+        order = self.settings.value("device_order", [], type=list)
+
+        return [str(key) for key in order] if isinstance(order, list) else []
+
     def sort_device_cards(self):
-        """Найнижчий заряд угорі, пристрої без даних про заряд — унизу."""
+        """Порядок користувача, а без нього — найнижчий заряд угорі.
+
+        Нові пристрої стають після впорядкованих. Пристрої без даних про
+        заряд — унизу.
+        """
+
+        # Рядок саме тягнуть: порядок оновимо, коли його відпустять
+        if self.row_drag is not None:
+            return
+
+        places = {key: index for index, key in enumerate(self.device_order())}
 
         def order(key):
             battery = self.card_devices[key].get("battery")
             return (
+                places.get(address_key(key), len(places)),
                 battery is None,
                 battery or 0,
                 str(self.card_devices[key].get("name") or "").lower(),
@@ -733,6 +724,109 @@ class DevicesPageMixin:
                 if layout.indexOf(card) != index:
                     layout.removeWidget(card)
                     layout.insertWidget(index, card)
+
+            for key in keys:
+                self.device_cards[key].set_movable(len(keys) > 1)
+
+    def drag_layout(self, key):
+        return (
+            self.cards_layout if self.card_connected[key]
+            else self.disconnected_layout
+        )
+
+    def start_row_drag(self, key):
+        """Рядок виймаємо зі списку, а його місце тримає порожній віджет."""
+
+        card = self.device_cards[key]
+        layout = self.drag_layout(key)
+
+        gap = QWidget()
+        gap.setFixedHeight(card.height())
+
+        scroll_bar = self.dashboard_scroll.verticalScrollBar()
+        self.row_drag = (key, gap, card.y() - scroll_bar.value())
+
+        index = layout.indexOf(card)
+        layout.removeWidget(card)
+        layout.insertWidget(index, gap)
+
+        card.set_outline(self.theme_colors()["secondary"])
+        card.raise_()
+
+    def move_dragged_row(self, offset):
+
+        if self.row_drag is None:
+            return
+
+        key, gap, start_y = self.row_drag
+        card = self.device_cards[key]
+        layout = self.drag_layout(key)
+
+        # Рядки групи однакові заввишки, тож місце рахуємо з координати
+        step = card.height() + layout.spacing()
+        last = layout.count() - 1
+        scroll_bar = self.dashboard_scroll.verticalScrollBar()
+        y = max(0, min(start_y + offset + scroll_bar.value(), last * step))
+
+        card.move(card.x(), y)
+
+        # Довгий список прокручується за рядком
+        self.dashboard_scroll.ensureWidgetVisible(card, 0, 8)
+
+        index = round(y / step)
+
+        if layout.indexOf(gap) != index:
+            layout.removeWidget(gap)
+            layout.insertWidget(index, gap)
+
+    def finish_row_drag(self, save=True):
+        """Ставить рядок на вибране місце й запам'ятовує порядок."""
+
+        if self.row_drag is None:
+            return
+
+        key, gap, _start_y = self.row_drag
+        self.row_drag = None
+
+        card = self.device_cards[key]
+        layout = self.drag_layout(key)
+
+        index = layout.indexOf(gap)
+        layout.removeWidget(gap)
+        gap.deleteLater()
+        layout.insertWidget(index, card)
+        card.set_outline(None)
+
+        if save:
+            self.save_device_order()
+
+        self.sort_device_cards()
+
+    def save_device_order(self):
+        """Запам'ятовує порядок рядків на сторінці.
+
+        Пристрої, яких зараз немає на сторінці, лишаються на своїх місцях.
+        """
+
+        keys = {card: address_key(key) for key, card in self.device_cards.items()}
+
+        shown = [
+            keys[layout.itemAt(index).widget()]
+            for layout in (self.cards_layout, self.disconnected_layout)
+            for index in range(layout.count())
+        ]
+
+        saved = self.device_order()
+        rest = iter(shown)
+        order = [next(rest) if key in shown else key for key in saved]
+
+        self.settings.setValue("device_order", order + list(rest))
+
+    def reset_device_order(self):
+        """Повертає автоматичний порядок: найнижчий заряд угорі."""
+
+        self.settings.remove("device_order")
+        self.sort_device_cards()
 
     def update_sections(self):
         """Що показувати: список, порожній рядок, «Не підключені»."""
@@ -1002,6 +1096,7 @@ class DevicesPageMixin:
         # Немає жодного значка пристрою: показуємо значок програми
         self.update_app_tray(light_taskbar)
 
+        self.render_overview()
         self.update_desktop_widget()
 
     def remember_kinds(self, connected):
@@ -1074,8 +1169,22 @@ class DevicesPageMixin:
             )
             menu.addAction(remove)
 
+        if self.device_order():
+            automatic = Action(FluentIcon.ALIGNMENT, "Упорядкувати за зарядом")
+            automatic.triggered.connect(
+                lambda _=False: self.reset_device_order()
+            )
+            menu.addSeparator()
+            menu.addAction(automatic)
+
         button = widgets["more"]
-        menu.exec(button.mapToGlobal(QPoint(0, button.height())))
+        # Меню відкривається ліворуч від кнопки: праворуч край віконця
+        menu.adjustSize()
+        menu.exec(button.mapToGlobal(QPoint(
+            button.width() - menu.view.width()
+            - menu.layout().contentsMargins().left(),
+            button.height()
+        )))
 
     def reconnect_from_card(self, key):
         """«Підключити» в рядку: повторне підключення сполученого пристрою."""
@@ -1098,42 +1207,39 @@ class DevicesPageMixin:
         self.unpair_thread = thread
         start_thread(thread)
 
-        InfoBar.info(
-            name, "Підключення...", parent=self,
-            position=InfoBarPosition.TOP_RIGHT, duration=3000,
-        )
+        self.show_message(f"{name}: підключення...")
 
     def card_action_finished(self, name, ok, message):
 
         self.unpair_thread = None
 
-        if ok:
-            InfoBar.success(
-                name, message, parent=self,
-                position=InfoBarPosition.TOP_RIGHT, duration=4000,
-            )
-        else:
-            InfoBar.error(
-                name, message, parent=self,
-                position=InfoBarPosition.TOP_RIGHT, duration=6000,
-            )
+        self.show_result(name, message, ok)
 
         QTimer.singleShot(1500, self.refresh_windows_devices)
 
+    def show_result(self, name, message, ok):
+        """Чим закінчилася дія. Якщо віконце вже сховали — сповіщенням Windows."""
+
+        if not self.show_message(
+            f"{name}: {message}", error=not ok, duration=4000 if ok else 6000
+        ):
+            self.show_test_toast(name, message)
+
     def confirm_forget_device(self, name, address):
 
-        box = MessageBox(
+        self.ask(
             f"Забути {name}?",
             "Пристрій буде видалено з Windows і з цього списку. "
-            "Щоб користуватися ним знову, його треба буде підключити заново: "
+            "Щоб користуватися ним знову, його треба буде підключити "
             "кнопкою «Додати пристрій» або в Параметрах Windows.",
-            self,
+            "Забути", "Скасувати",
+            lambda yes: self.forget_device(name, address) if yes else None
         )
-        box.yesButton.setText("Забути")
-        box.cancelButton.setText("Скасувати")
-        style_dialog(box, self.theme_colors())
 
-        if not box.exec():
+    def forget_device(self, name, address):
+
+        # Поки думали над відповіддю, могла початися інша дія
+        if self.unpair_thread is not None:
             return
 
         thread = PairingThread("unpair", address)
@@ -1150,15 +1256,8 @@ class DevicesPageMixin:
 
         if ok:
             self.remove_saved_device(address, name, quiet=True)
-            InfoBar.success(
-                name, message, parent=self,
-                position=InfoBarPosition.TOP_RIGHT, duration=4000,
-            )
-        else:
-            InfoBar.error(
-                name, message, parent=self,
-                position=InfoBarPosition.TOP_RIGHT, duration=6000,
-            )
+
+        self.show_result(name, message, ok)
 
         # Windows відключає пристрій не миттєво: оновлюємо картки трохи згодом
         QTimer.singleShot(1500, self.refresh_windows_devices)
@@ -1179,10 +1278,7 @@ class DevicesPageMixin:
         self.render_search()
 
         if not quiet:
-            InfoBar.info(
-                name or "Пристрій", "Прибрано зі списку.", parent=self,
-                position=InfoBarPosition.TOP_RIGHT, duration=3000,
-            )
+            self.show_message(f"{name or 'Пристрій'}: прибрано зі списку.")
 
     def show_windows_error(self, error):
 
@@ -1215,19 +1311,16 @@ class DevicesPageMixin:
         self.error_band.setToolTip(self.last_error)
         self.error_band.setVisible(bool(self.last_error))
 
-    def show_update_notice(self):
-        """Показує на сторінці «Пристрої», що вийшла нова версія."""
+        self.show_overview_status()
 
-        found = bool(self.new_version)
-        wide = self.width() >= NEW_VERSION_BUTTON_MIN_WIDTH
+    def show_update_notice(self):
+        """Знак на кнопці «Налаштування»: вийшла нова версія."""
+
         tooltip = settings_tooltip(self.new_version)
 
-        self.new_version_button.setText(f"Оновити до {self.new_version}")
-        self.new_version_button.setVisible(found and wide)
-        self.new_version_mark.setVisible(found and not wide)
-
-        self.settings_button.setToolTip(tooltip)
-        self.settings_button.setAccessibleName(tooltip)
+        self.new_version_mark.setVisible(bool(self.new_version))
+        self.settings_nav.setToolTip(tooltip)
+        self.settings_nav.setAccessibleName(tooltip)
 
     def show_test_toast(self, title, message):
 

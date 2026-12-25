@@ -19,8 +19,7 @@ from PySide6.QtWidgets import (
 from qfluentwidgets import (
     FluentIcon,
     IndeterminateProgressBar,
-    InfoBar,
-    InfoBarPosition,
+    PrimaryPushButton,
     PushButton,
     TransparentToolButton,
     setCustomStyleSheet,
@@ -32,11 +31,10 @@ from bt_pairing import PairingThread, is_bluetooth_address
 from device_icons import detect_device_type, device_pixmap
 from device_manager import BluetoothScanner
 from page_devices import (
-    CONTENT_WIDTH,
     SectionToggle,
     address_key,
     make_scroll_page,
-    top_bar,
+    page_header,
 )
 from threads import start_thread
 from widgets import BatteryRow, ElidedLabel
@@ -49,10 +47,10 @@ UNNAMED_DEVICE = "Без назви"
 
 ROW_HEIGHT = 64
 MESSAGE_ROW_HEIGHT = 96
-ACTION_WIDTH = 132
+ACTION_WIDTH = 112
 
 # Відступ тексту під рядком: поле + значок + проміжок
-TEXT_INDENT = 38
+TEXT_INDENT = 36
 
 # Скільки показувати «Додано», перш ніж повернутися до списку пристроїв
 RETURN_DELAY_MS = 1200
@@ -211,20 +209,12 @@ class SearchPageMixin:
         # None — після цього пошуку групу «Без назви» ще не чіпали
         self.unnamed_expanded = None
 
-        self.scanner_scroll, layout = make_scroll_page(
-            self.scanner_page, CONTENT_WIDTH
-        )
-        layout.setSpacing(8)
-
         back = TransparentToolButton(FluentIcon.LEFT_ARROW)
         back.setFixedSize(32, 32)
         back.setCursor(Qt.CursorShape.PointingHandCursor)
         back.setToolTip("Назад")
         back.setAccessibleName("Назад")
         back.clicked.connect(lambda: self.switchTo(self.dashboard))
-
-        self.scan_status = ElidedLabel("")
-        self.scan_status.setFont(getFont(12))
 
         self.windows_bt_button = TransparentToolButton(FluentIcon.BLUETOOTH)
         self.windows_bt_button.setFixedSize(32, 32)
@@ -233,17 +223,19 @@ class SearchPageMixin:
         self.windows_bt_button.setAccessibleName("Параметри Bluetooth у Windows")
         self.windows_bt_button.clicked.connect(open_windows_bluetooth)
 
-        self.scan_button = PushButton(FluentIcon.SEARCH, "Шукати знову")
+        self.scan_button = PushButton("Шукати знову")
         self.scan_button.setFixedHeight(32)
         self.scan_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.scan_button.clicked.connect(self.start_scan)
 
-        layout.addLayout(top_bar(
-            "Додати пристрій",
-            self.scan_status,
-            (self.windows_bt_button, self.scan_button),
-            back=back
-        ))
+        self.scanner_scroll, layout = make_scroll_page(
+            self.scanner_page,
+            page_header(
+                "Додати пристрій",
+                buttons=(self.windows_bt_button, self.scan_button),
+                back=back
+            )
+        )
 
         # Смужка пошуку. Місце під неї є завжди, тож список не стрибає
         progress_place = QWidget()
@@ -373,13 +365,6 @@ class SearchPageMixin:
         else:
             self.scan_progress.stop()
 
-        self.scan_status.set_color(colors["text"])
-        self.scan_status.setText(
-            "Триває пошук..." if self.scanning
-            else f"Знайдено: {len(devices)}" if devices
-            else ""
-        )
-
         # Після перебудови повертаємо прокручування й фокус клавіатури
         scroll_bar = self.scanner_scroll.verticalScrollBar()
         scroll_value = scroll_bar.value()
@@ -392,7 +377,7 @@ class SearchPageMixin:
             self.search_list.addWidget(self.make_message_row(
                 "Шукаємо пристрої поруч",
                 "Увімкніть на пристрої режим сполучення. "
-                "Пошук триває близько 10 секунд"
+                "Це триває близько 10 секунд."
             ))
 
         elif self.scan_error:
@@ -502,28 +487,29 @@ class SearchPageMixin:
             row = BatteryRow(radius=10, strip=0, dashed=True)
             row.set_state(None, self.theme_key())
 
-        row.setFixedHeight(MESSAGE_ROW_HEIGHT)
+        row.setMinimumHeight(MESSAGE_ROW_HEIGHT)
 
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(20, 12, 20, 12)
-        layout.setSpacing(12)
+        layout = QVBoxLayout(row)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(2)
+        layout.addStretch()
 
-        text = QVBoxLayout()
-        text.setSpacing(2)
-        text.addStretch()
-        text.addWidget(text_label(title, colors["text"], 15, bold=True))
-        text.addWidget(text_label(
-            hint, colors["text" if error else "secondary"], 13
-        ))
-        text.addStretch()
-        layout.addLayout(text, 1)
+        for label in (
+            text_label(title, colors["text"], 15, bold=True),
+            text_label(hint, colors["text" if error else "secondary"], 13),
+        ):
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            layout.addWidget(label)
 
         if button:
             settings = PushButton("Параметри Bluetooth")
             settings.setFixedHeight(32)
             settings.setCursor(Qt.CursorShape.PointingHandCursor)
             settings.clicked.connect(open_windows_bluetooth)
-            layout.addWidget(settings)
+            layout.addSpacing(8)
+            layout.addWidget(settings, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        layout.addStretch()
 
         return row
 
@@ -551,7 +537,7 @@ class SearchPageMixin:
         )
 
         outer = QVBoxLayout(row)
-        outer.setContentsMargins(16, 0, 10, 0)
+        outer.setContentsMargins(12, 0, 10, 0)
         outer.setSpacing(0)
 
         main = QWidget()
@@ -560,7 +546,7 @@ class SearchPageMixin:
 
         layout = QHBoxLayout(main)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(14)
+        layout.setSpacing(12)
 
         icon = QLabel()
         icon.setFixedSize(24, 24)
@@ -578,7 +564,7 @@ class SearchPageMixin:
         ))
 
         if pairing:
-            hint = "Якщо пристрій попросить, підтвердьте на ньому"
+            hint = "Підключення... Підтвердьте на пристрої, якщо попросить"
         else:
             hint = device_state_text(device)
             if show_address:
@@ -597,11 +583,16 @@ class SearchPageMixin:
         text.addStretch()
         layout.addLayout(text, 1)
 
-        layout.addWidget(SignalBars(
-            signal_bars(rssi), colors["secondary"], colors["border"]
-        ))
+        # Під час підключення весь рядок займає підказка
+        if not pairing:
+            layout.addWidget(SignalBars(
+                signal_bars(rssi), colors["secondary"], colors["border"]
+            ))
 
-        if action is None and in_list:
+        if pairing:
+            pass
+
+        elif action is None and in_list:
             done = QLabel(
                 f"<span style='color: {colors['connected']};'>✓</span> Додано"
             )
@@ -612,12 +603,10 @@ class SearchPageMixin:
             layout.addWidget(done)
 
         else:
-            text_on_button = (
-                "Підключення..." if pairing
-                else "Додати" if action is None
-                else "Підключити"
+            text_on_button = "Додати" if action is None else "Підключити"
+            button = (PushButton if action is None else PrimaryPushButton)(
+                text_on_button
             )
-            button = PushButton(text_on_button)
             button.setFixedSize(ACTION_WIDTH, 32)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.setAccessibleName(f"{text_on_button} {name}")
@@ -717,12 +706,12 @@ class SearchPageMixin:
             self.pair_error = (address, message)
             self.render_search()
 
-            # Помилку видно лише на цій сторінці: деінде показуємо сповіщення
-            if self.stackedWidget.currentWidget() is not self.scanner_page:
-                InfoBar.error(
-                    name, message, parent=self,
-                    position=InfoBarPosition.TOP_RIGHT, duration=6000,
-                )
+            # Помилку видно лише на цій сторінці: деінде показуємо повідомлення
+            if (
+                not self.isVisible()
+                or self.stackedWidget.currentWidget() is not self.scanner_page
+            ):
+                self.show_result(name, message, False)
             return
 
         # Позначаємо пристрій як сполучений і додаємо до списку
@@ -738,10 +727,7 @@ class SearchPageMixin:
         QTimer.singleShot(3000, self.refresh_windows_devices)
         QTimer.singleShot(RETURN_DELAY_MS, self.return_after_pairing)
 
-        InfoBar.success(
-            name, f"{message} Додано до списку.", parent=self,
-            position=InfoBarPosition.TOP_RIGHT, duration=5000,
-        )
+        self.show_result(name, f"{message} Додано до списку.", True)
 
     def return_after_pairing(self):
         """Показує додані пристрої, якщо користувач не почав щось інше."""

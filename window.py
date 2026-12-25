@@ -1,48 +1,26 @@
-import os
 import ctypes
+import os
 
 from datetime import datetime
 
-from PySide6.QtWidgets import (
-    QApplication,
-    QSystemTrayIcon,
-    QWidget,
-)
-
-from PySide6.QtCore import (
-    QEvent,
-    QRect,
-    QTimer,
-    QSettings,
-    Qt,
-    QUrl,
-)
-
-from PySide6.QtGui import (
-    QColor,
-    QCursor,
-    QDesktopServices,
-    QGuiApplication,
-    QIcon,
-)
+from PySide6.QtCore import QSettings, QTimer, QUrl
+from PySide6.QtGui import QCursor, QDesktopServices, QGuiApplication, QIcon
+from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QWidget
 
 from qfluentwidgets import (
     Action,
-    FluentWindow,
     FluentIcon,
     MenuAnimationType,
-    MessageBox,
     RoundMenu,
     Theme,
     setCustomStyleSheet,
     setTheme,
     setThemeColor,
 )
-from qfluentwidgets.components.dialog_box.mask_dialog_base import MaskDialogBase
 
-from app_theme import DEFAULT_TRANSPARENCY, THEME_ACCENTS, THEMES, battery_fill
-from desktop_widget import DesktopWidget
-from device_icons import DEFAULT_KIND, detect_device_type
+from app_theme import THEME_ACCENTS, THEMES, battery_fill
+from desktop_widget import DEFAULT_SIZE, DesktopWidget, size_value
+from device_icons import DEFAULT_KIND
 from tray_icon import (
     keep_icon_near_clock,
     make_no_devices_icon,
@@ -50,21 +28,17 @@ from tray_icon import (
     needs_manual_pin,
     taskbar_is_light,
 )
-from tray_popup import TrayPopup, popup_position
-from updates import RELEASE_PAGE
-from whats_new import WhatsNewDialog, mark_seen, was_updated
-from window_place import choose_place, default_place, screen_for
-from windows_version import is_windows_11
+from tray_popup import TrayWindow, popup_position
+from updates import APP_VERSION, RELEASE_PAGE
+from whats_new import changes_text, mark_seen, was_updated
 
 from page_devices import (
     DevicesPageMixin,
     POLL_INTERVAL_MS,
     device_count_text,
-    settings_tooltip,
-    style_dialog,
-    style_notice_button,
     update_muted_colors,
 )
+from page_overview import OverviewPageMixin
 from page_search import SearchPageMixin
 from page_settings import DEFAULT_THEME, THEME_KEYS, SettingsPageMixin
 
@@ -75,47 +49,25 @@ ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
 setTheme(Theme.DARK)
 setThemeColor(THEME_ACCENTS["dark"])
 
-# Висота рядка заголовка вікна
-TITLE_BAR_HEIGHT = 36
-
-# Атрибут Windows 11, що задає системний фон вікна (1 — без фону)
-DWMWA_SYSTEMBACKDROP_TYPE = 38
-
 # Коли після запуску закріпити значок трею біля годинника
 TRAY_PIN_DELAYS_MS = (500, 2000, 5000)
 
-# Коли після відкриття вікна показати «Що нового» або підказку про значок (мс)
-START_DIALOG_DELAY_MS = 1000
 WINDOWS_TASKBAR_URL = "ms-settings:taskbar"
-
-# Через скільки після переміщення чи зміни розміру запам'ятати місце вікна (мс)
-SAVE_PLACE_DELAY_MS = 500
-
-# Стан фону вікна Windows: прозорий без розмиття
-ACCENT_ENABLE_TRANSPARENTGRADIENT = 2
 
 
 class BluetoothMonitor(
-    FluentWindow,
+    TrayWindow,
+    OverviewPageMixin,
     DevicesPageMixin,
     SearchPageMixin,
     SettingsPageMixin,
 ):
 
-    # Бібліотека змінює розмір вікна ще у своєму __init__, до створення таймера
-    save_place_timer = None
-
     def __init__(self):
         super().__init__()
         self.force_quit = False
 
-        # Прозорість вікна (Mica) у Windows 11 FluentWindow вмикає сам.
-        # У Windows 10 замість неї буде суцільний фон теми.
-
         self.setWindowTitle("Bluetooth Battery")
-
-        # Менше вікно обрізало б кнопки
-        self.setMinimumSize(560, 320)
 
         icon_path = os.path.join(
             os.path.dirname(os.path.abspath(__file__)),
@@ -124,18 +76,6 @@ class BluetoothMonitor(
 
         self.app_icon = QIcon(icon_path)
         self.setWindowIcon(self.app_icon)
-        self.titleBar.setFixedHeight(TITLE_BAR_HEIGHT)
-        self.widgetLayout.setContentsMargins(0, TITLE_BAR_HEIGHT, 0, 0)
-        self.titleBar.hBoxLayout.insertSpacing(1, 12)
-        self.titleBar.hBoxLayout.setContentsMargins(16, 0, 0, 0)
-
-        # Місце вікна зберігаємо, коли його перестали рухати
-        self.placed_rect = None
-        self.normal_rect = None
-        self.save_place_timer = QTimer(self)
-        self.save_place_timer.setSingleShot(True)
-        self.save_place_timer.setInterval(SAVE_PLACE_DELAY_MS)
-        self.save_place_timer.timeout.connect(self.save_window_place)
 
         self.scanner = None
         self.notified_thresholds = set()
@@ -169,9 +109,6 @@ class BluetoothMonitor(
         # Лише після цього можна запускати оновлення пристроїв.
         self.init_interfaces()
 
-        # Бокової панелі немає: «Налаштування» відкриває шестерня вгорі сторінки
-        self.navigationInterface.hide()
-
         # Окремі значки системного трею для пристроїв
         self.device_tray_icons = {}
 
@@ -185,25 +122,26 @@ class BluetoothMonitor(
         # Контекстне меню в стилі Windows 11 (тема підхоплюється сама)
         self.tray_menu = RoundMenu(parent=self)
 
-        open_action = Action(FluentIcon.HOME, "Відкрити")
+        open_action = Action(FluentIcon.IOT, "Пристрої")
         open_action.triggered.connect(self.show_window)
+
+        settings_action = Action(FluentIcon.SETTING, "Налаштування")
+        settings_action.triggered.connect(self.show_settings_page)
 
         exit_action = Action(FluentIcon.CLOSE, "Вихід")
         exit_action.triggered.connect(self.exit_application)
 
         self.tray_menu.addAction(open_action)
+        self.tray_menu.addAction(settings_action)
         self.tray_menu.addSeparator()
         self.tray_menu.addAction(exit_action)
 
         self.apply_tray_menu_theme()
 
-        # Маленьке віконце зі станом пристроїв (ЛКМ по значку в треї)
-        self.tray_popup = TrayPopup()
-        self.tray_popup.open_requested.connect(self.show_window)
-        self.tray_popup.settings_requested.connect(self.show_settings_page)
-
         # Віджет заряду поверх усіх вікон (вмикається в «Налаштуваннях»)
-        self.desktop_widget = DesktopWidget(self.settings.value("widget/rect"))
+        self.desktop_widget = DesktopWidget(
+            self.settings.value("widget/rect"), self.widget_size()
+        )
         self.desktop_widget.open_requested.connect(self.show_window)
         self.desktop_widget.menu_requested.connect(self.show_widget_menu)
         self.desktop_widget.moved.connect(
@@ -212,10 +150,9 @@ class BluetoothMonitor(
         self.desktop_widget.setVisible(self.widget_enabled())
 
         # Значок програми в треї видно, лише коли немає жодного значка
-        # пристрою (нічого не підключено): тоді через нього можна відкрити
-        # програму: ЛКМ відкриває вікно, ПКМ — меню
+        # пристрою (нічого не підключено): тоді програму відкривають через нього
         self.tray_icon.setToolTip("Bluetooth Battery: немає підключених пристроїв")
-        self.tray_icon.activated.connect(self.on_app_tray_activated)
+        self.tray_icon.activated.connect(self.on_tray_activated)
         self.tray_icon.show()
 
         # Windows запам'ятовує новий значок не одразу, тож пробуємо кілька разів
@@ -241,34 +178,76 @@ class BluetoothMonitor(
 
     def init_interfaces(self):
 
-        # Сторінки прозорі: під ними видно фон вікна (Mica)
+        self.init_refresh_animation()
+
+        self.overview = QWidget()
         self.dashboard = QWidget()
-        self.dashboard.setObjectName("dashboard")
-
         self.scanner_page = QWidget()
-        self.scanner_page.setObjectName("scanner")
-
         self.settings_page = QWidget()
-        self.settings_page.setObjectName("settings")
 
+        self.init_overview()
         self.init_dashboard()
         self.init_scanner_page()
         self.init_settings_page()
 
-        self.addSubInterface(
-            self.dashboard, FluentIcon.IOT, "Пристрої", isTransparent=True
-        )
+        for page in self.pages():
+            self.stackedWidget.addWidget(page)
 
-        self.addSubInterface(
-            self.scanner_page, FluentIcon.ADD, "Додати пристрій",
-            isTransparent=True
+        self.devices_nav.clicked.connect(
+            lambda: self.switchTo(self.dashboard)
         )
+        self.settings_nav.clicked.connect(self.open_settings_page)
 
-        self.addSubInterface(
-            self.settings_page, FluentIcon.SETTING, "Налаштування",
-            isTransparent=True
-        )
+        self.switchTo(self.overview)
+        self.show_update_notice()
+        self.set_refresh_icon()
+        self.offer_news()
         self.apply_app_theme()
+
+    def pages(self):
+        return (
+            self.overview, self.dashboard, self.scanner_page, self.settings_page
+        )
+
+    # -------------------------
+    # Правила віконця (див. TrayWindow)
+    # -------------------------
+
+    def nav_page(self, page):
+
+        if page in (self.dashboard, self.scanner_page):
+            return self.devices_nav
+
+        return self.settings_nav if page is self.settings_page else None
+
+    def page_height(self, page):
+
+        if page is self.overview:
+            return self.overview_height()
+
+        return super().page_height(page)
+
+    def shows_band(self, page):
+        return page in (self.overview, self.dashboard)
+
+    def is_busy(self):
+        return (
+            super().is_busy()
+            or self.scanning
+            or self.pairing_address is not None
+            or self.updating
+        )
+
+    def tray_icon_rects(self):
+        return [
+            icon.geometry()
+            for icon in (self.tray_icon, *self.device_tray_icons.values())
+            if icon.isVisible()
+        ]
+
+    # -------------------------
+    # Тема
+    # -------------------------
 
     def theme_key(self):
 
@@ -285,7 +264,7 @@ class BluetoothMonitor(
 
         self.settings.setValue("theme", theme_name)
 
-        # Віджети бібліотеки, меню трею й Mica перемикаються самі
+        # Віджети бібліотеки перемикаються самі
         self.set_library_theme(self.theme_key())
 
         self.apply_app_theme()
@@ -345,87 +324,6 @@ class BluetoothMonitor(
         setTheme(Theme.LIGHT if key == "light" else Theme.DARK)
         setThemeColor(THEME_ACCENTS[key])
 
-        self.apply_glass()
-
-    def transparency(self):
-        """Прозорість фону вікна: 0 — суцільний, 100 — повністю прозорий."""
-
-        try:
-            value = int(self.settings.value("transparency", DEFAULT_TRANSPARENCY))
-        except (TypeError, ValueError):
-            return DEFAULT_TRANSPARENCY
-
-        return max(0, min(100, value))
-
-    def apply_transparency(self, value):
-
-        self.settings.setValue("transparency", value)
-        self.apply_glass()
-
-    def apply_glass(self):
-        """Напівпрозоре скло вікна: розмиті шпалери під тоном теми.
-
-        Щільність тону залежить від прозорості з налаштувань. Прозорим стає
-        лише фон: текст і кнопки лишаються видимими. У Windows 10 прозорість
-        вимкнена, фон завжди суцільний.
-        """
-
-        tint = QColor(self.theme_colors()["background"])
-        transparency = self.transparency()
-
-        # Вимикаємо Mica бібліотеки: вона майже не пропускає шпалери,
-        # а поки вона ввімкнена, суцільний фон теми не малюється
-        if self.isMicaEffectEnabled():
-            self.setMicaEffectEnabled(False)
-
-        if not is_windows_11():
-            self.setCustomBackgroundColor(tint, tint)
-            return
-
-        hwnd = int(self.winId())
-        effect = self.windowEffect
-
-        try:
-            # Прибираємо системний фон Windows 11 (Mica), щоб він не накладався
-            effect.DwmSetWindowAttribute(
-                hwnd, DWMWA_SYSTEMBACKDROP_TYPE,
-                ctypes.byref(ctypes.c_int(1)), 4
-            )
-        except Exception:
-            pass
-
-        alpha = max(0, min(255, round(255 * (100 - transparency) / 100)))
-        color = "{:02X}{:02X}{:02X}{:02X}".format(
-            tint.red(), tint.green(), tint.blue(), alpha
-        )
-
-        effect.enableBlurBehindWindow(hwnd)
-        effect.setAcrylicEffect(hwnd, color)
-
-        # На 100% прибираємо й розмиття: крізь вікно чітко видно все під ним
-        if transparency == 100:
-            effect.accentPolicy.AccentState = ACCENT_ENABLE_TRANSPARENTGRADIENT
-            effect.SetWindowCompositionAttribute(
-                hwnd, ctypes.byref(effect.winCompAttrData)
-            )
-
-        # Тінь вікна. Рамку розширюємо лише вбік, не вгору: якщо розширити
-        # і вгору, Windows домальовує свої кнопки «згорнути/розгорнути/закрити»
-        # поверх наших, і вони двоїться
-        try:
-            from qframelesswindow.windows.c_structures import MARGINS
-
-            effect.DwmExtendFrameIntoClientArea(
-                hwnd, ctypes.byref(MARGINS(16777215, 16777215, 0, 0))
-            )
-        except Exception:
-            pass
-
-        # Власний фон вікна прозорий: колір дає саме скло.
-        # На 0% навпаки: суцільний тон теми закриває скло повністю
-        background = tint if transparency == 0 else QColor(0, 0, 0, 0)
-        self.setCustomBackgroundColor(background, background)
-
     def apply_app_theme(self):
 
         c = self.theme_colors()
@@ -433,8 +331,6 @@ class BluetoothMonitor(
         # Сірий другорядний текст у підписах бібліотеки — відтінку поточної теми
         update_muted_colors(self.theme_key())
 
-        # Стилі лише для наших сторінок. Стиль самого вікна не чіпаємо:
-        # його задає бібліотека, і саме він робить фон вікна прозорим
         page_style = f"""
             QWidget#pageContent {{
                 background: transparent;
@@ -461,79 +357,58 @@ class BluetoothMonitor(
             }}
         """
 
-        for page in (self.dashboard, self.scanner_page, self.settings_page):
+        for page in self.pages():
             page.setStyleSheet(page_style)
 
+        self.style_popup(self.theme_key(), c)
         self.apply_settings_theme()
 
-        # Елементи сторінки «Пристрої», що малюються самі
-        self.empty_row.set_state(None, self.theme_key())
+        # Елементи сторінок, що малюються самі
+        for card in (self.empty_row, self.overview_empty):
+            card.set_state(None, self.theme_key())
+
         self.disconnected_toggle.set_color(c["secondary"])
-        style_notice_button(self.new_version_button, c)
-        self.new_version_mark.set_colors(c["notice"], c["background"])
         self.show_update_status()
+
+    # -------------------------
+    # Відкриття віконця
+    # -------------------------
+
+    def show_window(self):
+        """Сторінка «Пристрої» біля годинника: ярлик програми, меню, віджет."""
+
+        self.open_at(self.current_task_page() or self.dashboard)
 
     def show_settings_page(self):
         self.arrange_settings_page()
-        self.show_window()
+        self.open_at(self.settings_page)
+
+    def open_settings_page(self):
+        """Кнопка «Налаштування» внизу віконця."""
+
+        self.arrange_settings_page()
         self.switchTo(self.settings_page)
 
-    def popup_devices(self):
+    def current_task_page(self):
+        """Сторінка дії, яка ще триває; None — нічого не триває."""
 
-        # Підключені пристрої з останнього опитування, без повторів
-        devices = {}
+        if self.scanning or self.pairing_address is not None:
+            return self.scanner_page
 
-        for device in (self.last_devices or []):
-
-            if device.get("status") != "Connected":
-                continue
-
-            key = (
-                device.get("address")
-                or device.get("id")
-                or device.get("name")
-            )
-
-            if not key or key in devices:
-                continue
-
-            name = device.get("name") or "Невідомий пристрій"
-            battery = device.get("battery")
-
-            kind, _ = detect_device_type(name, device.get("kind"))
-
-            devices[key] = {
-                "name": name,
-                "kind": kind,
-                "battery": int(battery) if battery is not None else None,
-            }
-
-        # Найнижчий заряд угорі, пристрої без даних про заряд — унизу
-        return sorted(
-            devices.values(),
-            key=lambda item: (item["battery"] is None, item["battery"] or 0)
-        )
+        return self.settings_page if self.updating else None
 
     def show_tray_popup(self):
+        """ЛКМ по значку в треї: відкриває огляд або закриває віконце."""
 
-        # Клік по значку, коли віконце відкрите, спершу закриває його
-        # (клік повз віконце), тож одразу знову не відкриваємо
-        if self.tray_popup.recently_closed():
+        # Цей самий клік щойно закрив віконце: він припав повз нього
+        if not self.take_icon_click():
             return
 
-        if self.tray_popup.isVisible():
-            self.tray_popup.hide()
+        if self.isVisible():
+            self.hide()
             return
 
-        self.tray_popup.show_devices(
-            self.popup_devices(),
-            self.theme_colors(),
-            self.theme_key(),
-            updated_text=self.update_status_text(),
-            update_failed=bool(self.last_error),
-            settings_tip=settings_tooltip(self.new_version),
-            new_version=bool(self.new_version),
-        )
+        self.open_at(self.current_task_page() or self.overview, QCursor.pos())
 
     def widget_enabled(self):
         return self.settings.value("widget/enabled", False, type=bool)
@@ -541,6 +416,21 @@ class BluetoothMonitor(
     def set_widget_enabled(self, enabled):
         self.settings.setValue("widget/enabled", enabled)
         self.desktop_widget.setVisible(enabled)
+
+        for swatch in self.size_swatches.values():
+            swatch.setEnabled(enabled)
+
+        self.size_slider.setEnabled(enabled)
+        self.color_size_value()
+
+    def widget_size(self):
+        """Розмір віджета від 0 до 100."""
+
+        return size_value(self.settings.value("widget/size", DEFAULT_SIZE))
+
+    def set_widget_size(self, size):
+        self.settings.setValue("widget/size", size)
+        self.desktop_widget.set_size(size)
 
     def update_desktop_widget(self):
         """Передає віджету підключені пристрої з останнього опитування."""
@@ -564,7 +454,7 @@ class BluetoothMonitor(
         self.style_menu(menu)
 
         for icon, text, action in (
-            (FluentIcon.HOME, "Відкрити", self.show_window),
+            (FluentIcon.IOT, "Пристрої", self.show_window),
             (FluentIcon.SETTING, "Налаштування", self.show_settings_page),
             (None, "", None),
             # Перемикач у «Налаштуваннях» вимкне й сам віджет
@@ -583,19 +473,6 @@ class BluetoothMonitor(
         # кліком повз нього
         QTimer.singleShot(0, menu.activateWindow)
         menu.exec(position)
-
-    def on_app_tray_activated(self, reason):
-        """Значок програми (заряду немає): ЛКМ відкриває вікно, ПКМ — меню."""
-
-        if reason == QSystemTrayIcon.ActivationReason.Context:
-            self.on_tray_activated(reason)
-
-        elif reason in (
-            QSystemTrayIcon.ActivationReason.Trigger,
-            QSystemTrayIcon.ActivationReason.DoubleClick,
-        ):
-            self.tray_popup.hide()
-            self.show_window()
 
     def update_app_tray_icon(self, kind, light_taskbar):
         """«?» зі значком типу kind, коли заряд невідомий.
@@ -617,7 +494,7 @@ class BluetoothMonitor(
     def update_app_tray(self, light_taskbar):
         """Показує значок програми в треї, коли немає значків пристроїв."""
 
-        if getattr(self, "force_quit", False):
+        if self.force_quit:
             return
 
         # Пристрій може бути підключений, але не повідомляти свій заряд
@@ -645,7 +522,7 @@ class BluetoothMonitor(
             self.show_tray_popup()
 
         elif reason == QSystemTrayIcon.ActivationReason.DoubleClick:
-            self.tray_popup.hide()
+            self.take_icon_click()
             self.show_window()
 
         elif reason == QSystemTrayIcon.ActivationReason.Context:
@@ -681,87 +558,9 @@ class BluetoothMonitor(
         self.last_update_time = datetime.now().strftime("%H:%M")
         self.last_update_text = f"Оновлено о {self.last_update_time}"
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-
-        # Бокової панелі немає, тож заголовок зі значком
-        # починається від самого лівого краю вікна, як у Windows 11
-        self.titleBar.move(0, 0)
-        self.titleBar.resize(self.width(), self.titleBar.height())
-
-        if self.new_version:
-            self.show_update_notice()
-
-        self.schedule_save_place()
-
-    def moveEvent(self, event):
-        super().moveEvent(event)
-        self.schedule_save_place()
-
-    def changeEvent(self, event):
-        super().changeEvent(event)
-
-        # Вікно розгорнули на весь екран або повернули назад
-        if event.type() == QEvent.Type.WindowStateChange:
-            self.schedule_save_place()
-
-    def schedule_save_place(self):
-        if self.save_place_timer is not None:
-            self.save_place_timer.start()
-
-    def restore_window_place(self):
-        """Ставить вікно на збережене місце, а вперше — посередині екрана."""
-
-        primary = QGuiApplication.primaryScreen()
-        screens = [primary] + [
-            screen for screen in QGuiApplication.screens() if screen != primary
-        ]
-
-        self.placed_rect = choose_place(
-            self.settings.value("window/rect"),
-            [screen.availableGeometry() for screen in screens],
-            self.minimumSizeHint().expandedTo(self.minimumSize())
-        )
-        self.normal_rect = self.placed_rect
-        self.setGeometry(self.placed_rect)
-
-    def save_window_place(self):
-        """Запам'ятовує місце, розмір і чи розгорнуте вікно."""
-
-        if not self.isVisible() or self.isMinimized():
-            return
-
-        maximized = self.isMaximized() or self.isFullScreen()
-        self.settings.setValue("window/maximized", maximized)
-
-        if not maximized:
-            self.normal_rect = QRect(self.geometry())
-
-        # Для розгорнутого вікна це місце, на яке воно повернеться потім.
-        # normalGeometry() не підходить: воно без невидимої рамки, і вікно
-        # з кожним запуском ставало б на кілька пікселів меншим
-        rect = self.normal_rect
-
-        if maximized:
-            area = self.screen().availableGeometry()
-
-            # Розгорнули на іншому екрані: там його й відкриємо
-            if screen_for(rect, [area]) is None:
-                rect = default_place(area, self.minimumSizeHint())
-
-        # Користувач вікно не рухав. Якщо програма сама підігнала його під
-        # менший екран, попереднє місце лишаємо: монітор можуть підключити знову
-        if rect == self.placed_rect:
-            return
-
-        self.placed_rect = None
-        self.settings.setValue("window/rect", rect)
-
     def showEvent(self, event):
         super().showEvent(event)
 
-        # Після показу вікно має остаточний дескриптор: накладаємо скло ще раз
-        QTimer.singleShot(0, self.apply_glass)
         QTimer.singleShot(0, self.redraw_last_devices)
 
     def redraw_last_devices(self):
@@ -769,85 +568,50 @@ class BluetoothMonitor(
         if self.last_devices is not None:
             self.display_windows_devices(self.last_devices)
 
-    def show_window(self):
+    # -------------------------
+    # Смужка: «Що нового» або підказка про значок
+    # -------------------------
 
-        if not self.isVisible():
-            # Поки вікно було сховане, екран чи масштаб могли змінитися
-            self.restore_window_place()
-
-            if self.settings.value("window/maximized", False, type=bool):
-                self.showMaximized()
-            else:
-                self.showNormal()
-
-        elif self.isMinimized():
-            # Розгорнуте вікно після згортання знову стане розгорнутим
-            self.setWindowState(
-                self.windowState() & ~Qt.WindowState.WindowMinimized
-            )
-
-        self.raise_()
-        self.activateWindow()
-
-        QTimer.singleShot(START_DIALOG_DELAY_MS, self.show_start_dialog)
-
-    def show_start_dialog(self):
-        """Показує не більше одного вікна: підказка зачекає до наступного разу."""
-
-        dialogs = self.findChildren(MaskDialogBase)
-
-        if not self.isVisible() or any(box.isVisible() for box in dialogs):
-            return
+    def offer_news(self):
+        """Не більше однієї смужки: підказка зачекає до наступного запуску."""
 
         if self.whats_new_pending:
-            self.show_whats_new()
-        else:
-            self.show_tray_hint()
+            self.show_band(
+                f"Програму оновлено до {APP_VERSION}", "Що нового",
+                self.show_whats_new, lambda: mark_seen(self.settings)
+            )
+
+        elif (
+            needs_manual_pin()
+            and not self.settings.value("tray_hint_shown", False, type=bool)
+        ):
+            self.show_band(
+                "Заряд біля годинника", "Як показати",
+                self.show_tray_hint,
+                lambda: self.settings.setValue("tray_hint_shown", True)
+            )
 
     def show_whats_new(self):
-
-        self.whats_new_pending = False
-        mark_seen(self.settings)
-
-        colors = self.theme_colors()
-        box = WhatsNewDialog(colors, self)
-        style_dialog(box, colors)
-
-        # Лише сама кнопка: Esc теж закриває вікно, але без сайту
-        box.cancelButton.clicked.connect(
-            lambda: QDesktopServices.openUrl(QUrl(RELEASE_PAGE))
+        self.ask(
+            f"Що нового у версії {APP_VERSION}", changes_text(),
+            "Зрозуміло", "Відкрити на GitHub",
+            lambda read: None if read
+            else QDesktopServices.openUrl(QUrl(RELEASE_PAGE))
         )
-        box.finished.connect(box.deleteLater)
-        box.open()
 
     def show_tray_hint(self):
-        """Windows 10: один раз пояснює, як закріпити значок біля годинника."""
+        """Windows 10: пояснює, як закріпити значок біля годинника."""
 
-        if (
-            self.settings.value("tray_hint_shown", False, type=bool)
-            or not needs_manual_pin()
-        ):
-            return
-
-        self.settings.setValue("tray_hint_shown", True)
-
-        box = MessageBox(
+        self.ask(
             "Показувати заряд біля годинника?",
             "Windows 10 може сховати значок програми під стрілкою «^». "
             "Щоб заряд було видно завжди, відкрийте параметри панелі задач, "
             "перейдіть до вибору значків і ввімкніть Bluetooth Battery. "
             "Або просто перетягніть значок зі стрілки «^» до годинника.",
-            self,
+            "Відкрити параметри", "Не зараз",
+            lambda yes: QDesktopServices.openUrl(QUrl(WINDOWS_TASKBAR_URL))
+            if yes else None
         )
-        box.yesButton.setText("Відкрити параметри")
-        box.cancelButton.setText("Не зараз")
-        style_dialog(box, self.theme_colors())
-
-        box.accepted.connect(
-            lambda: QDesktopServices.openUrl(QUrl(WINDOWS_TASKBAR_URL))
-        )
-        box.finished.connect(box.deleteLater)
-        box.open()
 
     def exit_application(self):
 
@@ -863,18 +627,13 @@ class BluetoothMonitor(
         # Приховуємо головний значок програми
         self.tray_icon.hide()
 
-        self.tray_popup.hide()
         self.desktop_widget.hide()
-
-        # Закриваємо головне вікно
         self.close()
 
         # Завершуємо роботу програми
         QApplication.instance().quit()
 
     def closeEvent(self, event):
-
-        self.save_window_place()
 
         if self.force_quit:
             # На фонові потоки чекає main.py (threads.finish_process)
