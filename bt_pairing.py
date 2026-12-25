@@ -14,6 +14,7 @@ import uuid
 
 from PySide6.QtCore import QThread, Signal
 
+from bt_address import address_to_int
 from threads import run_interruptible
 
 logger = logging.getLogger(__name__)
@@ -52,26 +53,6 @@ UNPAIR_MESSAGES = {
     "ACCESS_DENIED": "Windows не дала дозволу видалити пристрій.",
     "FAILED": "Не вдалося видалити пристрій.",
 }
-
-
-def address_to_int(address):
-    """«AA:BB:CC:DD:EE:FF» → число, яке приймає winrt. ValueError, якщо це не адреса."""
-
-    digits = re.sub(r"[^0-9A-Fa-f]", "", str(address or ""))
-
-    if len(digits) != 12:
-        raise ValueError(f"Некоректна Bluetooth-адреса: {address}")
-
-    return int(digits, 16)
-
-
-def is_bluetooth_address(address):
-
-    try:
-        address_to_int(address)
-        return True
-    except ValueError:
-        return False
 
 
 def address_from_id(device_id):

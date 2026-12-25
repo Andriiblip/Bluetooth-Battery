@@ -3,6 +3,8 @@
 # Зібрана програма працює без консолі (--noconsole), тож print і traceback
 # нікуди не потрапляють. Тут усе пишеться у файл:
 #   %LOCALAPPDATA%\Bluetooth Battery\app.log
+# а в Linux:
+#   ~/.local/state/Bluetooth Battery/app.log
 # Файл обмежений (до 3 частин по 512 КБ), тож не розростається.
 
 import logging
@@ -16,11 +18,18 @@ LOG_NAME = "app.log"
 
 
 def log_dir():
-    base = (
-        os.environ.get("LOCALAPPDATA")
-        or os.environ.get("APPDATA")
-        or os.path.expanduser("~")
-    )
+    if sys.platform == "win32":
+        base = (
+            os.environ.get("LOCALAPPDATA")
+            or os.environ.get("APPDATA")
+            or os.path.expanduser("~")
+        )
+    else:
+        base = (
+            os.environ.get("XDG_STATE_HOME")
+            or os.path.join(os.path.expanduser("~"), ".local", "state")
+        )
+
     return os.path.join(base, APP_FOLDER)
 
 

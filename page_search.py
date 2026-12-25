@@ -7,8 +7,8 @@
 
 from collections import Counter
 
-from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -28,9 +28,9 @@ from qfluentwidgets import (
 from qfluentwidgets.common.font import getFont
 
 from app_theme import battery_color
-from bt_pairing import PairingThread, is_bluetooth_address
+import system
+from bt_address import is_bluetooth_address
 from device_icons import detect_device_type, device_pixmap
-from device_manager import BluetoothScanner
 from page_devices import (
     CONTENT_WIDTH,
     SectionToggle,
@@ -42,8 +42,6 @@ from threads import start_thread
 from widgets import BatteryRow, ElidedLabel
 
 # Сторінка Bluetooth у Параметрах Windows
-WINDOWS_BLUETOOTH_URL = "ms-settings:bluetooth"
-
 UNKNOWN_ADDRESS = "Невідома адреса"
 UNNAMED_DEVICE = "Без назви"
 
@@ -56,11 +54,6 @@ TEXT_INDENT = 38
 
 # Скільки показувати «Додано», перш ніж повернутися до списку пристроїв
 RETURN_DELAY_MS = 1200
-
-
-def open_windows_bluetooth():
-    """Відкриває Параметри Windows → Bluetooth і пристрої."""
-    QDesktopServices.openUrl(QUrl(WINDOWS_BLUETOOTH_URL))
 
 
 def signal_bars(rssi):
@@ -229,9 +222,9 @@ class SearchPageMixin:
         self.windows_bt_button = TransparentToolButton(FluentIcon.BLUETOOTH)
         self.windows_bt_button.setFixedSize(32, 32)
         self.windows_bt_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.windows_bt_button.setToolTip("Параметри Bluetooth у Windows")
-        self.windows_bt_button.setAccessibleName("Параметри Bluetooth у Windows")
-        self.windows_bt_button.clicked.connect(open_windows_bluetooth)
+        self.windows_bt_button.setToolTip(system.BLUETOOTH_SETTINGS_TITLE)
+        self.windows_bt_button.setAccessibleName(system.BLUETOOTH_SETTINGS_TITLE)
+        self.windows_bt_button.clicked.connect(system.open_bluetooth_settings)
 
         self.scan_button = PushButton(FluentIcon.SEARCH, "Шукати знову")
         self.scan_button.setFixedHeight(32)
@@ -522,7 +515,7 @@ class SearchPageMixin:
             settings = PushButton("Параметри Bluetooth")
             settings.setFixedHeight(32)
             settings.setCursor(Qt.CursorShape.PointingHandCursor)
-            settings.clicked.connect(open_windows_bluetooth)
+            settings.clicked.connect(system.open_bluetooth_settings)
             layout.addWidget(settings)
 
         return row

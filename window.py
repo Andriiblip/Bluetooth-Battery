@@ -1,5 +1,4 @@
 import os
-import ctypes
 
 from datetime import datetime
 
@@ -40,21 +39,18 @@ from qfluentwidgets import (
 )
 from qfluentwidgets.components.dialog_box.mask_dialog_base import MaskDialogBase
 
+import system
 from app_theme import DEFAULT_TRANSPARENCY, THEME_ACCENTS, THEMES, battery_fill
 from desktop_widget import DesktopWidget
 from device_icons import DEFAULT_KIND, detect_device_type
 from tray_icon import (
-    keep_icon_near_clock,
     make_no_devices_icon,
     make_tray_icon,
-    needs_manual_pin,
-    taskbar_is_light,
 )
 from tray_popup import TrayPopup, popup_position
 from updates import RELEASE_PAGE
 from whats_new import WhatsNewDialog, mark_seen, was_updated
 from window_place import choose_place, default_place, screen_for
-from windows_version import is_windows_11
 
 from page_devices import (
     DevicesPageMixin,
@@ -68,9 +64,7 @@ from page_devices import (
 from page_search import SearchPageMixin
 from page_settings import DEFAULT_THEME, THEME_KEYS, SettingsPageMixin
 
-ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-    "BluetoothDeviceMonitor.BluetoothBattery"
-)
+system.prepare_process()
 
 setTheme(Theme.DARK)
 setThemeColor(THEME_ACCENTS["dark"])
@@ -78,21 +72,14 @@ setThemeColor(THEME_ACCENTS["dark"])
 # Висота рядка заголовка вікна
 TITLE_BAR_HEIGHT = 36
 
-# Атрибут Windows 11, що задає системний фон вікна (1 — без фону)
-DWMWA_SYSTEMBACKDROP_TYPE = 38
-
 # Коли після запуску закріпити значок трею біля годинника
 TRAY_PIN_DELAYS_MS = (500, 2000, 5000)
 
 # Коли після відкриття вікна показати «Що нового» або підказку про значок (мс)
 START_DIALOG_DELAY_MS = 1000
-WINDOWS_TASKBAR_URL = "ms-settings:taskbar"
 
 # Через скільки після переміщення чи зміни розміру запам'ятати місце вікна (мс)
 SAVE_PLACE_DELAY_MS = 500
-
-# Стан фону вікна Windows: прозорий без розмиття
-ACCENT_ENABLE_TRANSPARENTGRADIENT = 2
 
 
 class BluetoothMonitor(
@@ -180,7 +167,7 @@ class BluetoothMonitor(
 
         # Який вигляд значка зараз: (чи є пристрої без заряду, світла панель)
         self.app_tray_state = None
-        self.update_app_tray_icon(None, taskbar_is_light())
+        self.update_app_tray_icon(None, system.taskbar_is_light())
 
         # Контекстне меню в стилі Windows 11 (тема підхоплюється сама)
         self.tray_menu = RoundMenu(parent=self)
@@ -220,7 +207,7 @@ class BluetoothMonitor(
 
         # Windows запам'ятовує новий значок не одразу, тож пробуємо кілька разів
         for delay in TRAY_PIN_DELAYS_MS:
-            QTimer.singleShot(delay, keep_icon_near_clock)
+            QTimer.singleShot(delay, system.keep_icon_near_clock)
 
         # Автоматичне оновлення кожні 30 секунд
         self.refresh_timer = QTimer(self)
@@ -378,53 +365,11 @@ class BluetoothMonitor(
         if self.isMicaEffectEnabled():
             self.setMicaEffectEnabled(False)
 
-        if not is_windows_11():
+        if not system.transparency_supported():
             self.setCustomBackgroundColor(tint, tint)
             return
 
-        hwnd = int(self.winId())
-        effect = self.windowEffect
-
-        try:
-            # Прибираємо системний фон Windows 11 (Mica), щоб він не накладався
-            effect.DwmSetWindowAttribute(
-                hwnd, DWMWA_SYSTEMBACKDROP_TYPE,
-                ctypes.byref(ctypes.c_int(1)), 4
-            )
-        except Exception:
-            pass
-
-        alpha = max(0, min(255, round(255 * (100 - transparency) / 100)))
-        color = "{:02X}{:02X}{:02X}{:02X}".format(
-            tint.red(), tint.green(), tint.blue(), alpha
-        )
-
-        effect.enableBlurBehindWindow(hwnd)
-        effect.setAcrylicEffect(hwnd, color)
-
-        # На 100% прибираємо й розмиття: крізь вікно чітко видно все під ним
-        if transparency == 100:
-            effect.accentPolicy.AccentState = ACCENT_ENABLE_TRANSPARENTGRADIENT
-            effect.SetWindowCompositionAttribute(
-                hwnd, ctypes.byref(effect.winCompAttrData)
-            )
-
-        # Тінь вікна. Рамку розширюємо лише вбік, не вгору: якщо розширити
-        # і вгору, Windows домальовує свої кнопки «згорнути/розгорнути/закрити»
-        # поверх наших, і вони двоїться
-        try:
-            from qframelesswindow.windows.c_structures import MARGINS
-
-            effect.DwmExtendFrameIntoClientArea(
-                hwnd, ctypes.byref(MARGINS(16777215, 16777215, 0, 0))
-            )
-        except Exception:
-            pass
-
-        # Власний фон вікна прозорий: колір дає саме скло.
-        # На 0% навпаки: суцільний тон теми закриває скло повністю
-        background = tint if transparency == 0 else QColor(0, 0, 0, 0)
-        self.setCustomBackgroundColor(background, background)
+        system.apply_glass(self, tint, transparency)
 
     def apply_app_theme(self):
 
@@ -638,7 +583,7 @@ class BluetoothMonitor(
         )
 
         self.tray_icon.setVisible(not self.device_tray_icons)
-        keep_icon_near_clock()
+        system.keep_icon_near_clock()
 
     def on_tray_activated(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
@@ -825,7 +770,7 @@ class BluetoothMonitor(
 
         if (
             self.settings.value("tray_hint_shown", False, type=bool)
-            or not needs_manual_pin()
+            or not system.needs_manual_pin()
         ):
             return
 
@@ -843,9 +788,7 @@ class BluetoothMonitor(
         box.cancelButton.setText("Не зараз")
         style_dialog(box, self.theme_colors())
 
-        box.accepted.connect(
-            lambda: QDesktopServices.openUrl(QUrl(WINDOWS_TASKBAR_URL))
-        )
+        box.accepted.connect(system.open_taskbar_settings)
         box.finished.connect(box.deleteLater)
         box.open()
 

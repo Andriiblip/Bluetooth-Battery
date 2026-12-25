@@ -33,13 +33,14 @@ from qfluentwidgets import (
     setCustomStyleSheet,
 )
 from qfluentwidgets.common.font import getFont
-from winotify import Notification, audio
 
+import system
 from app_theme import CRITICAL_LEVEL, THEMES
-from bt_pairing import PairingThread, is_bluetooth_address
+from bt_address import is_bluetooth_address
 from device_icons import DEFAULT_KIND, detect_device_type, device_pixmap
+from system.bluetooth import PairingThread
 from threads import start_thread
-from tray_icon import make_tray_icon, taskbar_is_light
+from tray_icon import make_tray_icon
 from widgets import BatteryRow, ElidedLabel, NoticeMark, WindowsMonitorThread
 
 # Як часто опитувати Windows про пристрої (мілісекунди).
@@ -947,7 +948,7 @@ class DevicesPageMixin:
 
         # Цифри в треї мають бути видні на панелі задач Windows,
         # тож їхній колір залежить від теми самої Windows, а не програми
-        light_taskbar = taskbar_is_light()
+        light_taskbar = system.taskbar_is_light()
 
         for key, device in found_devices.items():
 
@@ -1124,9 +1125,9 @@ class DevicesPageMixin:
 
         box = MessageBox(
             f"Забути {name}?",
-            "Пристрій буде видалено з Windows і з цього списку. "
+            f"Пристрій буде видалено з {system.SYSTEM_NAME} і з цього списку. "
             "Щоб користуватися ним знову, його треба буде підключити заново: "
-            "кнопкою «Додати пристрій» або в Параметрах Windows.",
+            f"кнопкою «Додати пристрій» або {system.SETTINGS_PLACE}.",
             self,
         )
         box.yesButton.setText("Забути")
@@ -1231,14 +1232,7 @@ class DevicesPageMixin:
 
     def show_test_toast(self, title, message):
 
-        toast = Notification(
-            app_id="Bluetooth Battery",
-            title=toast_text(title),
-            msg=toast_text(message)
-        )
-
-        toast.set_audio(audio.Default, loop=False)
-        toast.show()
+        system.show_toast(title, message)
 
     def check_battery_notifications(self, battery, device_name, device_key):
 
@@ -1292,23 +1286,6 @@ class DevicesPageMixin:
         )
 
 
-def toast_text(text):
-    """Текст, безпечний для сповіщення.
-
-    winotify вставляє його в скрипт PowerShell, тож назва пристрою на кшталт
-    «$(команда)» без цього виконалася б як команда.
-    """
-
-    # Прибираємо переноси рядків і невидимі керівні символи
-    text = "".join(
-        char if char.isprintable() else " " for char in str(text)
-    )
-
-    # Кінець блоку CDATA, у якому стоїть текст
-    text = text.replace("]]>", "]] >")
-
-    # Спецсимволи PowerShell
-    return text.replace("`", "``").replace("$", "`$")
 
 
 def address_key(address):

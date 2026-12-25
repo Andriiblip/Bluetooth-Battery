@@ -4,14 +4,13 @@
 # Шпалери й вікна під віджетом бувають будь-які, тож кожну лінію обведено
 # темним контуром, а кольори не залежать від теми програми.
 
-import ctypes
-
 from PySide6.QtCore import QByteArray, QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication, QToolTip, QWidget
 
 from app_theme import THEMES, battery_color
+import system
 from device_icons import DEFAULT_KIND, DEVICE_LABELS, ICON_SHAPES
 from window_place import screen_for
 
@@ -47,11 +46,6 @@ SCREEN_MARGIN = 24
 # Як часто повертати віджет поверх вікон, що відкрилися пізніше (мс)
 STAY_ON_TOP_MS = 250
 
-HWND_TOPMOST = -1
-SWP_NOSIZE = 0x0001
-SWP_NOMOVE = 0x0002
-SWP_NOACTIVATE = 0x0010
-SWP_NOOWNERZORDER = 0x0200
 
 KIND_ORDER = [*DEVICE_LABELS, DEFAULT_KIND]
 
@@ -230,11 +224,7 @@ class DesktopWidget(QWidget):
         if self.isMinimized():
             self.showNormal()
 
-        ctypes.windll.user32.SetWindowPos(
-            ctypes.c_void_p(int(self.winId())), ctypes.c_void_p(HWND_TOPMOST),
-            0, 0, 0, 0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER
-        )
+        system.keep_on_top(self)
 
     def showEvent(self, event):
         super().showEvent(event)

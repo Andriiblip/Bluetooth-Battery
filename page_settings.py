@@ -37,7 +37,7 @@ from qfluentwidgets import (
 from qfluentwidgets.common.font import getFont
 from qfluentwidgets.components.widgets.slider import SliderHandle
 
-import startup
+import system
 from app_theme import THEMES, battery_color, battery_fill
 from page_devices import (
     CONTENT_WIDTH,
@@ -56,7 +56,6 @@ from updates import (
     UpdateDownloader,
 )
 from widgets import NoticeMark
-from windows_version import is_windows_11
 
 # Назва теми в налаштуваннях -> ключ у THEMES
 THEME_KEYS = {
@@ -582,7 +581,7 @@ class SettingsPageMixin:
 
         row = SettingRow(
             FluentIcon.POWER_BUTTON,
-            "Запускати разом із Windows",
+            f"Запускати разом із {system.SYSTEM_NAME}",
             "Після входу в систему"
         )
 
@@ -597,13 +596,13 @@ class SettingsPageMixin:
 
         # У Windows 10 фон суцільний (див. apply_glass), тож повзунок вимкнено.
         # Збережене значення не чіпаємо: воно діятиме після переходу на Windows 11
-        available = is_windows_11()
+        available = system.transparency_supported()
 
         row = SettingRow(
             FluentIcon.TRANSPARENT,
             "Прозорість вікна",
             "Картки лишаються непрозорими" if available
-            else "Доступна лише у Windows 11"
+            else system.NO_TRANSPARENCY_HINT
         )
 
         value = self.transparency() if available else 0
@@ -653,16 +652,16 @@ class SettingsPageMixin:
             swatch.set_colors(c)
 
         self.transparency_value.setStyleSheet(
-            f"color: {c['text' if is_windows_11() else 'secondary']}; "
+            f"color: {c['text' if system.transparency_supported() else 'secondary']}; "
             "font-size: 14px; font-weight: 600;"
         )
 
     def is_startup_enabled(self):
-        return startup.is_startup_enabled()
+        return system.is_startup_enabled()
 
     def toggle_startup(self, enabled):
 
-        if not startup.set_startup(enabled):
+        if not system.set_startup(enabled):
             # Не вдалося змінити реєстр: повертаємо перемикач назад
             self.startup_checkbox.blockSignals(True)
             self.startup_checkbox.setChecked(not enabled)

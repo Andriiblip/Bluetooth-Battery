@@ -8,7 +8,7 @@ from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QLabel, QSizePolicy, QWidget
 
 from app_theme import THEMES, battery_color, battery_fill
-from windows_device_manager import get_bluetooth_devices
+from system.bluetooth import get_bluetooth_devices
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +26,7 @@ class WindowsMonitorThread(QThread):
 
         except Exception as error:
 
-            logger.exception("Помилка опитування пристроїв Windows")
+            logger.exception("Помилка опитування пристроїв")
 
             self.monitor_error.emit(str(error))
 
