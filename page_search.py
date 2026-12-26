@@ -341,15 +341,20 @@ class SearchPageMixin:
 
         if address.upper() not in self.saved_addresses():
 
-            kind = next((
-                device.get("kind") for device in self.last_scan_devices or []
+            found = next((
+                device for device in self.last_scan_devices or []
                 if address_key(device["address"]) == address_key(address)
-            ), None)
+            ), {"name": name})
 
             self.settings.setValue(
                 "saved_devices",
                 self.saved_device_list()
-                + [{"name": name, "address": address, "kind": kind}]
+                # «Без назви» не зберігаємо: напис залежить від мови програми
+                + [{
+                    "name": found.get("name") or "",
+                    "address": address,
+                    "kind": found.get("kind"),
+                }]
             )
 
         # Кнопка «Додати» стає позначкою «Додано»
@@ -578,13 +583,17 @@ class SearchPageMixin:
         ))
 
         if pairing:
-            hint = tr("Підключення... Підтвердьте на пристрої, якщо попросить")
+            hint = tr("Підключення… Підтвердьте на пристрої, якщо попросить")
         else:
             hint = device_state_text(device)
-            if show_address:
-                hint += f" · {address}"
             if in_list and action is not None:
+                # Довший стан не лишив би місця для «у списку»
+                if action == "reconnect":
+                    hint = tr("Не підключено")
                 hint += tr(" · у списку")
+            # Адреса розрізняє однакові назви: обрізатися може лише решта
+            if show_address:
+                hint = f"{address} · {hint}"
 
         hint_label = ElidedLabel(hint, colors["secondary"])
         hint_label.setFont(getFont(12))
@@ -761,4 +770,5 @@ class SearchPageMixin:
             and self.pairing_address is None
             and not self.scanning
         ):
-            self.switchTo(self.dashboard)
+            # Результат підключення ще мають встигнути прочитати
+            self.switchTo(self.dashboard, keep_message=True)

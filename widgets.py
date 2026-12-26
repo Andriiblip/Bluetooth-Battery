@@ -3,12 +3,13 @@
 
 import logging
 
-from PySide6.QtCore import QRectF, QSize, Qt, QThread, Signal
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QThread, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QLabel, QSizePolicy, QWidget
 from qfluentwidgets import (
     PillPushButton,
     PushButton,
+    SwitchButton,
     TogglePushButton,
     isDarkTheme,
     setCustomStyleSheet,
@@ -137,6 +138,69 @@ class NoticeMark(QWidget):
         )
 
 
+class KeyboardFocus:
+    """Рамка фокуса — лише коли на елемент перейшли клавішею Tab."""
+
+    _focus_frame = False
+
+    def focusInEvent(self, event):
+        self._focus_frame = event.reason() in (
+            Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason
+        )
+        super().focusInEvent(event)
+
+    def shows_focus(self):
+        return self.hasFocus() and self._focus_frame
+
+
+class FocusSwitch(SwitchButton):
+    """Перемикач без підпису. Рамка показує фокус клавіатури."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self._accent = QColor()
+
+        self.setOnText("")
+        self.setOffText("")
+        # Лише сам перемикач: порожній підпис теж займав би місце
+        self.label.hide()
+        self.setSpacing(0)
+
+        # По 2-3 пікселі навколо — місце для рамки
+        self.hBox.setContentsMargins(2, 3, 2, 3)
+        self.setFixedSize(
+            self.indicator.width() + 4, self.indicator.height() + 6
+        )
+        self.indicator.installEventFilter(self)
+
+    def set_colors(self, colors):
+        self._accent = QColor(colors["accent"])
+        self.update()
+
+    def eventFilter(self, obj, event):
+
+        if obj is self.indicator and event.type() in (
+            QEvent.Type.FocusIn, QEvent.Type.FocusOut
+        ):
+            self.update()
+
+        return super().eventFilter(obj, event)
+
+    def paintEvent(self, event):
+
+        # Клік мишею фокуса не дає, тож рамка буває лише після Tab
+        if not self.indicator.hasFocus():
+            return
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(self._accent, 1.5))
+        painter.drawRoundedRect(
+            QRectF(self.rect()).adjusted(1, 1, -1, -1), 13, 13
+        )
+
+
 class BatteryRow(QWidget):
     """Рядок пристрою, що сам виглядає як батарея.
 
@@ -160,14 +224,13 @@ class BatteryRow(QWidget):
         self._fill = QColor()
         self._edge = QColor()
 
-    def set_state(self, battery, theme, background="card", stale=False):
-        """battery: відсотки або None; background: ключ кольору в THEMES;
-        stale: дані застарілі, заливка сіра."""
+    def set_state(self, battery, theme, stale=False):
+        """battery: відсотки або None; stale: дані застарілі, заливка сіра."""
 
         colors = THEMES[theme]
 
         self._battery = battery
-        self._background = QColor(colors[background])
+        self._background = QColor(colors["card"])
         self._border = QColor(colors["border"])
 
         if battery is not None:

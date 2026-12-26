@@ -170,7 +170,7 @@ class OverviewPageMixin:
         failed = bool(self.last_error)
 
         self.overview_status.setText(
-            self.update_status_text() or tr("Оновлення пристроїв...")
+            self.update_status_text() or tr("Оновлення пристроїв…")
         )
         self.overview_status.setToolTip(self.last_error)
         self.overview_status.set_color(

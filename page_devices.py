@@ -44,6 +44,7 @@ from widgets import (
     WindowsMonitorThread,
     make_button,
     plain,
+    style_disabled,
 )
 
 # Як часто опитувати Windows про пристрої (мілісекунди).
@@ -71,6 +72,9 @@ NOTIFY_RESET_MARGIN = 3
 DEVICE_ROW_HEIGHT = 64
 DISCONNECTED_ROW_HEIGHT = 48
 EMPTY_ROW_HEIGHT = 116
+
+# Напис «підключення…» тримаємо, доки його не замінить результат дії
+ACTION_MESSAGE_MS = 30000
 
 # Скільки символів назви показувати в підказці трею
 TRAY_NAME_LENGTH = 80
@@ -246,6 +250,8 @@ class SectionToggle(QAbstractButton):
         self.setCheckable(True)
         self.setFixedHeight(28)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        # Після кліку мишею заголовок не лишається підкресленим
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self._color = QColor()
 
     def set_color(self, color):
@@ -438,13 +444,13 @@ class DevicesPageMixin:
         layout.addStretch()
 
     def make_refresh_button(self):
-        """Кнопка «Оновити»: є в огляді й на сторінці «Пристрої»."""
+        """Кнопка «Оновити список»: є в огляді й на сторінці «Пристрої»."""
 
         button = TransparentToolButton()
         button.setFixedSize(32, 32)
         button.setCursor(Qt.CursorShape.PointingHandCursor)
-        keep_translated(lambda: button.setToolTip(tr("Оновити")))
-        keep_translated(lambda: button.setAccessibleName(tr("Оновити")))
+        keep_translated(lambda: button.setToolTip(tr("Оновити список")))
+        keep_translated(lambda: button.setAccessibleName(tr("Оновити список")))
         button.clicked.connect(self.refresh_now)
         self.refresh_buttons.append(button)
 
@@ -624,7 +630,7 @@ class DevicesPageMixin:
 
         # Далі опитування йде непомітно: напис не блимає кожні 30 секунд
         if not self.last_update_time and not self.last_error:
-            self.windows_status.setText(tr("Оновлення пристроїв..."))
+            self.windows_status.setText(tr("Оновлення пристроїв…"))
 
         self.monitor_thread = WindowsMonitorThread()
 
@@ -1076,7 +1082,7 @@ class DevicesPageMixin:
 
             state = (
                 name, device_kind, connected, address, connection_type,
-                battery, theme_key, stale,
+                battery, theme_key, stale, self.devicePixelRatioF(),
             )
 
             if self.card_state.get(key) == state:
@@ -1099,7 +1105,7 @@ class DevicesPageMixin:
             card.set_state(battery, theme_key, stale=stale)
 
             if not connected:
-                widgets["connect"].setEnabled(is_bluetooth_address(address))
+                self.update_connect_button(key)
                 continue
 
             # Низький заряд видно не лише за кольором
@@ -1238,6 +1244,29 @@ class DevicesPageMixin:
             button.height()
         )))
 
+    def update_connect_button(self, key):
+        """«Підключити» неактивна без адреси й поки триває інша дія."""
+
+        button = self.device_widgets[key].get("connect")
+
+        if button is None:
+            return
+
+        address = str(self.card_devices[key].get("address") or "")
+
+        button.setEnabled(
+            self.unpair_thread is None and is_bluetooth_address(address)
+        )
+        style_disabled(button, self.theme_colors())
+
+    def set_device_thread(self, thread):
+        """Дія з пристроєм почалася (потік) або закінчилася (None)."""
+
+        self.unpair_thread = thread
+
+        for key in self.device_widgets:
+            self.update_connect_button(key)
+
     def reconnect_from_card(self, key):
         """«Підключити» в рядку: повторне підключення сполученого пристрою."""
 
@@ -1256,14 +1285,16 @@ class DevicesPageMixin:
         )
 
         # Той самий слот, що й «Забути»
-        self.unpair_thread = thread
+        self.set_device_thread(thread)
         start_thread(thread)
 
-        self.show_message(tr("{name}: підключення...", name=name))
+        self.show_message(
+            tr("{name}: підключення…", name=name), duration=ACTION_MESSAGE_MS
+        )
 
     def card_action_finished(self, name, ok, message):
 
-        self.unpair_thread = None
+        self.set_device_thread(None)
 
         self.show_result(name, message, ok)
 
@@ -1299,12 +1330,16 @@ class DevicesPageMixin:
             lambda ok, message, n=name, a=address: self.forget_finished(n, a, ok, message)
         )
 
-        self.unpair_thread = thread
+        self.set_device_thread(thread)
         start_thread(thread)
+
+        self.show_message(
+            tr("{name}: видалення…", name=name), duration=ACTION_MESSAGE_MS
+        )
 
     def forget_finished(self, name, address, ok, message):
 
-        self.unpair_thread = None
+        self.set_device_thread(None)
 
         if ok:
             self.remove_saved_device(address, name, quiet=True)

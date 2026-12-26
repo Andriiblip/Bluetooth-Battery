@@ -38,7 +38,7 @@ from qfluentwidgets.common.font import getFont
 
 from app_theme import battery_fill
 from language import keep_translated, tr
-from widgets import ElidedLabel, NoticeMark, make_button
+from widgets import ElidedLabel, KeyboardFocus, NoticeMark, make_button
 from windows_version import is_windows_11
 
 POPUP_WIDTH = 400
@@ -135,7 +135,7 @@ def foreground_is_foreign():
     return process.value != os.getpid()
 
 
-class NavButton(QAbstractButton):
+class NavButton(KeyboardFocus, QAbstractButton):
     """Кнопка внизу віконця: значок, назва й риска під вибраною сторінкою."""
 
     def __init__(self, icon, parent=None):
@@ -144,9 +144,6 @@ class NavButton(QAbstractButton):
         self._icon = icon
         self._colors = None
         self._mark = None
-
-        # Рамку показуємо, лише коли на кнопку перейшли клавішею Tab
-        self._focus_frame = False
 
         self.setCheckable(True)
         self.setFixedHeight(40)
@@ -183,12 +180,6 @@ class NavButton(QAbstractButton):
         super().resizeEvent(event)
         self._place_mark()
 
-    def focusInEvent(self, event):
-        self._focus_frame = event.reason() in (
-            Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason
-        )
-        super().focusInEvent(event)
-
     def nextCheckState(self):
         # Вибрану сторінку задає лише сам перехід на неї (switchTo)
         pass
@@ -219,7 +210,7 @@ class NavButton(QAbstractButton):
                 1.5, 1.5
             )
 
-        if self.hasFocus() and self._focus_frame:
+        if self.shows_focus():
             painter.setPen(QPen(QColor(colors["accent"]), 1.5))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 6, 6)
@@ -446,7 +437,7 @@ class TrayWindow(QWidget):
         """Чи може на цій сторінці бути смужка «Що нового»."""
         return False
 
-    def switchTo(self, page):
+    def switchTo(self, page, keep_message=False):
 
         # Пішли зі сторінки-питання інакше, ніж кнопкою: відповіді немає
         if page is not self.dialog_page:
@@ -460,7 +451,9 @@ class TrayWindow(QWidget):
         for button in (self.devices_nav, self.settings_nav):
             button.setChecked(button is selected)
 
-        self.message.hide()
+        if not keep_message:
+            self.message.hide()
+
         self.fit_to_page()
 
     def ask(self, title, text, yes, no, action):

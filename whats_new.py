@@ -7,6 +7,13 @@ from updates import APP_VERSION, parse_version
 # APP_VERSION в updates.py. Кожен рядок — окремий пункт у списку.
 # Те саме англійською — у CHANGES_EN нижче
 CHANGES = {
+        "1.5.3": (
+        "Під час підключення й видалення пристрою видно, що дія ще триває",
+        "Повідомлення про успішне підключення більше не зникає завчасно",
+        "У пошуку пристрої з однаковими назвами легше розрізнити за адресою",
+        "Якщо автозапуск не вдалося змінити, програма про це повідомляє",
+        "Під час керування клавіатурою видно, який елемент вибрано",
+    ),
     "1.5.2": (
         "Додано англійську мову: її можна вибрати в налаштуваннях",
         "Пристрій із найнижчим зарядом автоматично стає першим у списку",
@@ -39,6 +46,13 @@ CHANGES = {
 # Для тих, хто вибрав англійську. Якщо версії тут немає, вікно запропонує
 # подивитися зміни на GitHub
 CHANGES_EN = {
+        "1.5.3": (
+        "When connecting or removing a device, you can see that the action is still in progress",
+        "The message about a successful connection no longer disappears prematurely",
+        "When searching for devices with identical names, it's easier to distinguish them by their address",
+        "If the startup settings can't be changed, the program will notify you",
+        "When using the keyboard, you can see which item is selected",
+    ),
     "1.5.2": (
         "English language support has been added: you can select it in the settings",
         "The device with the lowest battery level automatically moves to the top of the list",

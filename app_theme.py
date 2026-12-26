@@ -7,7 +7,6 @@ THEMES = {
         # Картки, віконце трею та меню
         "card": "#22252D",
         "popup": "#22252D",
-        "popup_footer": "#15171C",
         "text": "#F5F6FA",
         "secondary": "#B9BECB",
         "border": "#3B404C",
@@ -25,7 +24,6 @@ THEMES = {
         # Картки, віконце трею та меню
         "card": "#F6EDD8",
         "popup": "#F6EDD8",
-        "popup_footer": "#E8DCC0",
         "text": "#211C16",
         "secondary": "#554936",
         "border": "#CBB993",
@@ -50,7 +48,6 @@ THEMES = {
         # Картки, віконце трею та меню
         "card": "#40281B",
         "popup": "#40281B",
-        "popup_footer": "#2B1A12",
         "text": "#FFF6EE",
         "secondary": "#E0C4AF",
         "border": "#6B4632",

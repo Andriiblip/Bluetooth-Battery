@@ -11,6 +11,7 @@ ENGLISH = {
     "Скасувати": "Cancel",
     "Повторити": "Retry",
     "Оновити": "Update",
+    "Оновити список": "Refresh list",
     "Сховати віджет": "Hide widget",
 
     # Типи пристроїв
@@ -41,7 +42,8 @@ ENGLISH = {
     "Немає даних": "No data",
     "Забути пристрій": "Forget device",
     "Прибрати зі списку": "Remove from list",
-    "{name}: підключення...": "{name}: connecting...",
+    "{name}: підключення…": "{name}: connecting…",
+    "{name}: видалення…": "{name}: deleting…",
     "{name}: прибрано зі списку.": "{name}: removed from the list.",
     "Забути {name}?": "Forget {name}?",
     "Пристрій буде видалено з Windows і з цього списку. "
@@ -53,7 +55,7 @@ ENGLISH = {
     "Забути": "Forget",
 
     # Стан оновлення даних
-    "Оновлення пристроїв...": "Updating devices...",
+    "Оновлення пристроїв…": "Updating devices…",
     "Оновлено о {time}": "Updated at {time}",
     "Невідома помилка": "Unknown error",
     "Не вдалося отримати дані": "Couldn't get data",
@@ -107,10 +109,11 @@ ENGLISH = {
     "Підключено": "Connected",
     "Не сполучено": "Not paired",
     "Сполучено, не підключено": "Paired, not connected",
+    "Не підключено": "Not connected",
     "Сполучено": "Paired",
     "Стан невідомий": "Status unknown",
-    "Підключення... Підтвердьте на пристрої, якщо попросить":
-        "Connecting... Confirm on the device if asked",
+    "Підключення… Підтвердьте на пристрої, якщо попросить":
+        "Connecting… Confirm on the device if asked",
     " · у списку": " · in the list",
     "Додано": "Added",
     "PIN-код: {pin}": "PIN: {pin}",
@@ -208,6 +211,7 @@ ENGLISH = {
     "Великий": "Large",
     "Запуск": "Startup",
     "Запускати разом із Windows": "Start with Windows",
+    "Не вдалося змінити автозапуск": "Unable to change the startup settings",
     "Після входу в систему": "After you sign in",
 
     # Оновлення програми

@@ -29,7 +29,6 @@ from qfluentwidgets import (
     FluentIcon,
     IconWidget,
     Slider,
-    SwitchButton,
 )
 from qfluentwidgets.common.font import getFont
 from qfluentwidgets.components.widgets.slider import SliderHandle
@@ -53,6 +52,8 @@ from updates import (
     UpdateDownloader,
 )
 from widgets import (
+    FocusSwitch,
+    KeyboardFocus,
     NoticeMark,
     PillButton,
     make_button,
@@ -84,7 +85,7 @@ CONTROL_INDENT = 32
 UPDATE_HINT = "Нові версії виходять на GitHub"
 
 
-class Swatch(QAbstractButton):
+class Swatch(KeyboardFocus, QAbstractButton):
     """Кнопка вибору зі зразком: рамка, назва й позначка вибраного."""
 
     def __init__(self, parent=None):
@@ -106,9 +107,8 @@ class Swatch(QAbstractButton):
 
     def draw_frame(self, painter, background, text):
 
-        # Вибраний зразок, а також зразок під курсором чи у фокусі клавіатури
         active = self.isEnabled() and (
-            self.isChecked() or self.underMouse() or self.hasFocus()
+            self.isChecked() or self.underMouse() or self.shows_focus()
         )
         width = 2 if active else 1
         edge = width / 2
@@ -118,6 +118,13 @@ class Swatch(QAbstractButton):
         painter.drawRoundedRect(
             QRectF(self.rect()).adjusted(edge, edge, -edge, -edge), 8, 8
         )
+
+        # Друга рамка: інакше фокус не відрізнити від просто вибраного
+        if self.shows_focus():
+            painter.setPen(QPen(QColor(text), 1))
+            painter.drawRoundedRect(
+                QRectF(self.rect()).adjusted(3.5, 3.5, -3.5, -3.5), 5, 5
+            )
 
         painter.setPen(QColor(text))
         painter.setFont(getFont(12, QFont.Weight.DemiBold))
@@ -301,7 +308,11 @@ class ThemedSliderHandle(SliderHandle):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        painter.setPen(QColor(c["border"]))
+        focused = self.parent().shows_focus()
+
+        painter.setPen(QPen(
+            QColor(c["accent" if focused else "border"]), 2 if focused else 1
+        ))
         painter.setBrush(QColor(c["card"]))
         painter.drawEllipse(self.rect().adjusted(1, 1, -1, -1))
 
@@ -313,7 +324,7 @@ class ThemedSliderHandle(SliderHandle):
         )
 
 
-class ThemedSlider(Slider):
+class ThemedSlider(KeyboardFocus, Slider):
     """Горизонтальний повзунок, пофарбований кольорами теми програми."""
 
     def __init__(self, colors, parent=None):
@@ -599,9 +610,6 @@ class SettingsPageMixin:
 
         self.update_button = make_button()
         self.show_update_action()
-        keep_translated(
-            lambda: self.update_button.setAccessibleName(tr("Перевірити оновлення"))
-        )
         self.update_button.setFixedHeight(32)
         self.update_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.update_button.clicked.connect(self.on_update_clicked)
@@ -706,6 +714,9 @@ class SettingsPageMixin:
             text = tr("Відкрити на GitHub")
 
         self.update_button.setText(text)
+        self.update_button.setAccessibleName(
+            text if self.new_version else tr("Перевірити оновлення")
+        )
 
     def translate_update_row(self):
         """Після зміни мови: рядок оновлення залежить від його стану."""
@@ -766,13 +777,7 @@ class SettingsPageMixin:
     def make_switch(self, checked, on_changed):
         """Перемикач без підпису: стан видно з його вигляду."""
 
-        switch = SwitchButton()
-        switch.setOnText("")
-        switch.setOffText("")
-        # Лише сам перемикач: порожній підпис теж займав би місце
-        switch.label.hide()
-        switch.setSpacing(0)
-        switch.setFixedWidth(switch.indicator.width() + 4)
+        switch = FocusSwitch()
         switch.setChecked(checked)
         switch.checkedChanged.connect(on_changed)
 
@@ -790,7 +795,9 @@ class SettingsPageMixin:
             self.widget_enabled(), self.set_widget_enabled
         )
         keep_translated(
-            lambda: self.widget_switch.setAccessibleName(tr("Віджет заряду"))
+            lambda: self.widget_switch.indicator.setAccessibleName(
+                tr("Віджет заряду")
+            )
         )
         row.row.addWidget(self.widget_switch)
 
@@ -886,7 +893,9 @@ class SettingsPageMixin:
             self.is_startup_enabled(), self.toggle_startup
         )
         keep_translated(
-            lambda: self.startup_checkbox.setAccessibleName(tr("Запускати разом із Windows"))
+            lambda: self.startup_checkbox.indicator.setAccessibleName(
+                tr("Запускати разом із Windows")
+            )
         )
         row.row.addWidget(self.startup_checkbox)
 
@@ -910,6 +919,8 @@ class SettingsPageMixin:
             swatch.set_theme(self.theme_key())
 
         self.size_slider.set_colors(c)
+        self.widget_switch.set_colors(c)
+        self.startup_checkbox.set_colors(c)
         self.color_size_value()
 
     def is_startup_enabled(self):
@@ -922,3 +933,4 @@ class SettingsPageMixin:
             self.startup_checkbox.blockSignals(True)
             self.startup_checkbox.setChecked(not enabled)
             self.startup_checkbox.blockSignals(False)
+            self.show_message(tr("Не вдалося змінити автозапуск"), error=True)
