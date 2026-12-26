@@ -1,14 +1,19 @@
 # Захист від другого запуску.
 #
-# Перша копія програми відкриває локальний сервер із фіксованою назвою.
-# Друга копія бачить, що назва зайнята, просить першу показати вікно
-# і завершується, не створюючи ще одного значка в треї.
+# Перша копія програми займає системний замок (mutex) і відкриває локальний
+# сервер. Друга бачить, що замок зайнято, через сервер просить першу показати
+# вікно і завершується, не створюючи ще одного значка в треї.
+#
+# Самого сервера замало: Windows дозволяє двом копіям відкрити сервер
+# з однаковою назвою.
 
 import ctypes
 import getpass
 import hashlib
+import time
+from ctypes import wintypes
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QCoreApplication, QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 APP_ID = "BluetoothDeviceMonitor"
@@ -18,6 +23,17 @@ CONNECT_TIMEOUT_MS = 500
 
 # Скільки чекати підтвердження від першої копії (вона може ще завантажуватись)
 ACK_TIMEOUT_MS = 2000
+
+# Скільки чекати на копію, яка саме закривається: трохи довше, ніж вона
+# чекає на свої потоки (threads.STOP_TIMEOUT_S)
+CLOSING_TIMEOUT_S = 17
+
+# Як часто перевіряти, чи звільнився замок
+LOCK_CHECK_MS = 200
+
+# Відповіді Windows: замок наш (друга — попередній власник аварійно завершився)
+WAIT_OBJECT_0 = 0x00
+WAIT_ABANDONED = 0x80
 
 
 def make_server_name(app_id=APP_ID):
@@ -36,6 +52,36 @@ def make_server_name(app_id=APP_ID):
     return f"{app_id}-{digest}"
 
 
+class SystemLock:
+    """Замок Windows. Зникає сам, щойно процес завершиться, навіть аварійно."""
+
+    def __init__(self, name):
+
+        self.kernel32 = ctypes.WinDLL("kernel32")
+        self.kernel32.CreateMutexW.argtypes = [
+            wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR
+        ]
+        self.kernel32.CreateMutexW.restype = wintypes.HANDLE
+        self.kernel32.WaitForSingleObject.argtypes = [
+            wintypes.HANDLE, wintypes.DWORD
+        ]
+        self.kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        self.kernel32.ReleaseMutex.argtypes = [wintypes.HANDLE]
+
+        # None, якщо Windows не дала створити замок
+        self.handle = self.kernel32.CreateMutexW(None, False, f"Local\\{name}")
+
+    def take(self, timeout_ms):
+        """True, якщо замок тепер наш."""
+
+        return self.kernel32.WaitForSingleObject(self.handle, timeout_ms) in (
+            WAIT_OBJECT_0, WAIT_ABANDONED
+        )
+
+    def release(self):
+        self.kernel32.ReleaseMutex(self.handle)
+
+
 class SingleInstance(QObject):
 
     # Друга копія попросила показати вікно
@@ -45,6 +91,8 @@ class SingleInstance(QObject):
         super().__init__(parent)
 
         self.name = name or make_server_name()
+
+        self.lock = SystemLock(self.name)
 
         self.server = QLocalServer(self)
         self.server.newConnection.connect(self._on_new_connection)
@@ -56,20 +104,51 @@ class SingleInstance(QObject):
     def acquire(self):
         """True, якщо ми перша копія. False, якщо програма вже запущена."""
 
-        # Спроба зайняти назву: сама вона служить перевіркою без гонки
-        if self.server.listen(self.name):
-            return True
-
-        # Назва зайнята: або копія працює, або лишився старий сокет після збою
-        socket = self._connect()
-
-        if socket is not None:
-            socket.abort()
+        if self.lock.handle and not self._take_lock():
             return False
 
-        QLocalServer.removeServer(self.name)
+        # Замок вільний, але може працювати стара версія, яка його не займає
+        if self._is_answering():
 
-        return self.server.listen(self.name)
+            if self.lock.handle:
+                self.lock.release()
+
+            return False
+
+        # Під час виходу програма ще кілька секунд чекає на потоки. Сервер
+        # закриваємо раніше, щоб новий запуск не прийняв її за робочу
+        QCoreApplication.instance().aboutToQuit.connect(self.server.close)
+
+        # Навіть якщо сервер не відкрився, ми перша копія: замок наш
+        self.server.listen(self.name)
+
+        return True
+
+    def _take_lock(self):
+        """Займає замок. False, якщо інша копія вже працює."""
+
+        deadline = time.monotonic() + CLOSING_TIMEOUT_S
+
+        while time.monotonic() < deadline:
+
+            if self.lock.take(LOCK_CHECK_MS):
+                return True
+
+            # Відповідає — працює. Не відповідає — закривається: чекаємо
+            if self._is_answering():
+                return False
+
+        return False
+
+    def _is_answering(self):
+
+        socket = self._connect()
+
+        if socket is None:
+            return False
+
+        socket.abort()
+        return True
 
     def _on_new_connection(self):
 

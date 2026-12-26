@@ -48,6 +48,9 @@ from widgets import (
 # Більше число дає менше навантаження у фоні, але повільніше оновлення заряду.
 POLL_INTERVAL_MS = 30000
 
+# Через скільки після появи нового значка в треї Windows знає його місце
+TRAY_PLACE_MS = 1500
+
 # Якщо одразу після старту підключених пристроїв не знайдено (Bluetooth-стек
 # Windows ще не піднявся), пробуємо ще кілька разів швидше, а не чекаємо
 # повний інтервал POLL_INTERVAL_MS. Як тільки пристрій знайдеться, повертаємось
@@ -629,24 +632,76 @@ class DevicesPageMixin:
         if self.refresh_icon_timer.isActive():
             QTimer.singleShot(REFRESH_SPIN_MS, self.stop_refresh_animation)
 
-    def update_device_tray_icon(
-        self, key, name, kind, battery, light_taskbar, stale
-    ):
+    def update_device_tray_icons(self, devices, light_taskbar, stale):
+        """Значки пристроїв у треї: зліва найнижчий заряд.
 
-        # Іконка одразу в кількох розмірах: Windows візьме потрібний під свій DPI
-        icon = make_tray_icon(battery, light_taskbar, stale, kind)
+        devices: ключ -> (назва, тип, заряд).
 
-        if key not in self.device_tray_icons:
-            self.device_tray_icons[key] = QSystemTrayIcon(self)
-            self.device_tray_icons[key].activated.connect(
-                self.on_tray_activated
-            )
+        Пересувати значки Windows програмам не дозволяє. Тому вони стоять
+        на місці, а пристрої між ними розподіляємо за зарядом.
+        """
 
-        tray = self.device_tray_icons[key]
+        # Програма вже закривається: значки прибрано
+        if self.force_quit:
+            return
 
-        tray.setIcon(icon)
-        tray.setToolTip(self.device_tray_tooltip(name, battery, stale))
-        tray.show()
+        trays = self.tray_icons_from_left()
+
+        while len(trays) > len(devices):
+            tray = trays.pop()
+            self.tray_state.pop(tray, None)
+            tray.hide()
+            tray.deleteLater()
+
+        added = len(trays) < len(devices)
+
+        while len(trays) < len(devices):
+            tray = QSystemTrayIcon(self)
+            tray.activated.connect(self.on_tray_activated)
+            trays.append(tray)
+
+        # За однакового заряду порядок сталий: за назвою
+        keys = sorted(devices, key=lambda key: (
+            devices[key][2], devices[key][0].casefold(), key
+        ))
+
+        self.device_tray_icons = dict(zip(keys, trays))
+
+        for key, tray in self.device_tray_icons.items():
+
+            name, kind, battery = devices[key]
+
+            # Значок перемальовуємо лише коли на його місці щось змінилося:
+            # пристрій, заряд, тема панелі задач або дані застаріли
+            state = (key, name, kind, battery, light_taskbar, stale)
+
+            if self.tray_state.get(tray) == state:
+                continue
+
+            self.tray_state[tray] = state
+
+            # Одразу в кількох розмірах: Windows візьме потрібний під свій DPI
+            tray.setIcon(make_tray_icon(battery, light_taskbar, stale, kind))
+            tray.setToolTip(self.device_tray_tooltip(name, battery, stale))
+            tray.show()
+
+        # Де Windows поставила новий значок, видно лише трохи згодом
+        if added:
+            QTimer.singleShot(TRAY_PLACE_MS, self.redraw_last_devices)
+
+    def tray_icons_from_left(self):
+        """Значки пристроїв у тому порядку, в якому стоять на панелі задач."""
+
+        trays = list(self.device_tray_icons.values())
+        places = {tray: tray.geometry() for tray in trays}
+
+        # Місце ще невідоме: лишаємо попередній порядок
+        if not all(place.isValid() for place in places.values()):
+            return trays
+
+        return sorted(
+            trays, key=lambda tray: (places[tray].y(), places[tray].x())
+        )
 
     def device_tray_tooltip(self, name, battery, stale):
         """Підказка значка пристрою. Windows показує до 127 символів."""
@@ -921,6 +976,12 @@ class DevicesPageMixin:
             if address_key(address) in connected:
                 continue
 
+            # Старий запис пристрою, який зараз підключено під новою адресою
+            if any(
+                is_same_device(saved, device) for device in connected.values()
+            ):
+                continue
+
             found_devices[address.upper()] = {
                 "name": saved.get("name") or "Невідомий пристрій",
                 "address": address.upper(),
@@ -1037,7 +1098,9 @@ class DevicesPageMixin:
 
         # Оновлюємо окремі значки трею для підключених пристроїв
         self.update_sections()
-        connected_keys = set()
+
+        # Ключ -> (назва, тип, заряд) для значків трею
+        tray_devices = {}
 
         # Цифри в треї мають бути видні на панелі задач Windows,
         # тож їхній колір залежить від теми самої Windows, а не програми
@@ -1053,45 +1116,11 @@ class DevicesPageMixin:
             ):
                 continue
 
-            connected_keys.add(key)
-
             name = device.get("name") or "Bluetooth-пристрій"
-
-            battery = int(battery)
-
             kind, _label = detect_device_type(name, device.get("kind"))
+            tray_devices[key] = (name, kind, int(battery))
 
-            # Значок перемальовуємо лише коли змінився заряд, назва, тип,
-            # тема панелі задач або дані застаріли
-            tray_key = (name, kind, battery, light_taskbar, stale)
-
-            if (
-                self.tray_state.get(key) == tray_key
-                and key in self.device_tray_icons
-            ):
-                continue
-
-            self.tray_state[key] = tray_key
-
-            self.update_device_tray_icon(
-                key,
-                name,
-                kind,
-                battery,
-                light_taskbar,
-                stale
-            )
-
-        # Видаляємо значки відключених пристроїв
-        for key in list(self.device_tray_icons.keys()):
-
-            if key not in connected_keys:
-
-                self.device_tray_icons[key].hide()
-                self.device_tray_icons[key].deleteLater()
-
-                del self.device_tray_icons[key]
-                self.tray_state.pop(key, None)
+        self.update_device_tray_icons(tray_devices, light_taskbar, stale)
 
         # Немає жодного значка пристрою: показуємо значок програми
         self.update_app_tray(light_taskbar)
@@ -1402,6 +1431,27 @@ def toast_text(text):
 
     # Спецсимволи PowerShell
     return text.replace("`", "``").replace("$", "`$")
+
+
+def is_same_device(first, second):
+    """Чи це той самий пристрій після нового сполучення.
+
+    Деякі миші щоразу змінюють другий байт адреси: D1:01:77:3B:49:AD
+    стає D1:05:77:3B:49:AD. У двох різних мишей однієї моделі
+    відрізняється й решта адреси.
+    """
+
+    names = [
+        str(device.get("name") or "").strip().casefold()
+        for device in (first, second)
+    ]
+    keys = [address_key(device.get("address")) for device in (first, second)]
+
+    return (
+        names[0] == names[1] != ""
+        and len(keys[0]) == len(keys[1]) == 12
+        and keys[0][:2] + keys[0][4:] == keys[1][:2] + keys[1][4:]
+    )
 
 
 def address_key(address):

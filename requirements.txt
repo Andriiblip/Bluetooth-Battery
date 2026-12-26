@@ -3,7 +3,7 @@
 
 # Інтерфейс
 PySide6==6.12.1
-PySide6-Fluent-Widgets[full]==1.11.3
+PySide6-Fluent-Widgets==1.11.3
 
 # Bluetooth і заряд
 bleak==3.1.0
