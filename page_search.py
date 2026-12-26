@@ -7,8 +7,8 @@
 
 from collections import Counter
 
-from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter
+from PySide6.QtCore import QPoint, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -162,6 +162,26 @@ class SignalBars(QWidget):
             painter.drawRoundedRect(
                 index * 5, self.height() - height, 3, height, 1, 1
             )
+
+
+class CheckMark(QWidget):
+    """Галочка. Намальована лінією, бо символ шрифту виходить ступінчастим."""
+
+    def __init__(self, color, parent=None):
+        super().__init__(parent)
+
+        self.color = QColor(color)
+        self.setFixedSize(18, 18)
+
+    def paintEvent(self, event):
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(
+            self.color, 2, Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin
+        ))
+        painter.drawPolyline([QPoint(3, 9), QPoint(7, 13), QPoint(14, 6)])
 
 
 def text_label(text, color, size, bold=False):
@@ -587,14 +607,21 @@ class SearchPageMixin:
             pass
 
         elif action is None and in_list:
-            done = QLabel(
-                f"<span style='color: {colors['connected']};'>✓</span> "
-                + tr("Додано")
+            done = QWidget()
+            done.setFixedSize(ACTION_WIDTH, 32)
+
+            done_label = QLabel(tr("Додано"))
+            done_label.setStyleSheet(
+                f"color: {colors['secondary']}; font-size: 13px;"
             )
-            done.setTextFormat(Qt.TextFormat.RichText)
-            done.setFixedWidth(ACTION_WIDTH)
-            done.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            done.setStyleSheet(f"color: {colors['secondary']}; font-size: 13px;")
+
+            done_layout = QHBoxLayout(done)
+            done_layout.setContentsMargins(0, 0, 0, 0)
+            done_layout.setSpacing(3)
+            done_layout.addStretch()
+            done_layout.addWidget(CheckMark(colors["connected"]))
+            done_layout.addWidget(done_label)
+            done_layout.addStretch()
             layout.addWidget(done)
 
         else:
