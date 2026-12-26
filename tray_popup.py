@@ -143,6 +143,7 @@ class NavButton(QAbstractButton):
 
         self._icon = icon
         self._colors = None
+        self._mark = None
 
         # Рамку показуємо, лише коли на кнопку перейшли клавішею Tab
         self._focus_frame = False
@@ -164,8 +165,19 @@ class NavButton(QAbstractButton):
         width = 24 + self.fontMetrics().horizontalAdvance(self.text())
         return (self.width() - width) // 2
 
-    def mark_position(self):
-        return QPoint(self._content() + 8, 4)
+    def set_mark(self, mark):
+        """Знак на правому верхньому куті значка."""
+
+        self._mark = mark
+        self._place_mark()
+
+    def _place_mark(self):
+        if self._mark is not None:
+            self._mark.move(self._content() + 8, 4)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place_mark()
 
     def focusInEvent(self, event):
         self._focus_frame = event.reason() in (
@@ -294,6 +306,7 @@ class TrayWindow(QWidget):
         # Знак на шестерні: вийшла нова версія
         self.new_version_mark = NoticeMark(16, True, self.settings_nav)
         self.new_version_mark.hide()
+        self.settings_nav.set_mark(self.new_version_mark)
 
         self.dialog_yes = PrimaryPushButton()
         self.dialog_no = PushButton()
@@ -685,7 +698,6 @@ class TrayWindow(QWidget):
             button.set_colors(colors)
 
         self.new_version_mark.set_colors(colors["notice"], colors["card"])
-        self.new_version_mark.move(self.settings_nav.mark_position())
 
         self.footer.setStyleSheet(f"""
             #popupFooter {{
@@ -723,10 +735,6 @@ class TrayWindow(QWidget):
             f"color: {colors['text']}; font-size: 14px; background: transparent;"
         )
         self.dialog_page.setStyleSheet("QScrollArea { background: transparent; }")
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self.new_version_mark.move(self.settings_nav.mark_position())
 
     def paintEvent(self, event):
 
