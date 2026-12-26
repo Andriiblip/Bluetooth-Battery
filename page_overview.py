@@ -9,6 +9,7 @@ from qfluentwidgets.common.font import getFont
 
 from app_theme import battery_color
 from device_icons import detect_device_type, device_pixmap
+from language import tr
 from page_devices import make_scroll_page, page_header
 from tray_popup import BOTTOM_MARGIN, FOOTER_HEIGHT, HEADER_HEIGHT
 from widgets import BatteryRow, ElidedLabel
@@ -28,7 +29,7 @@ class OverviewPageMixin:
         self.overview_status.setFont(getFont(12))
 
         header = page_header(
-            "", self.overview_status, (self.make_refresh_button(),)
+            None, self.overview_status, (self.make_refresh_button(),)
         )
         self.overview_scroll, layout = make_scroll_page(self.overview, header)
         layout.setSpacing(ROW_GAP)
@@ -63,7 +64,7 @@ class OverviewPageMixin:
             if not key or key in devices:
                 continue
 
-            name = device.get("name") or "Невідомий пристрій"
+            name = device.get("name") or tr("Невідомий пристрій")
             battery = device.get("battery")
 
             kind, _ = detect_device_type(name, device.get("kind"))
@@ -150,7 +151,7 @@ class OverviewPageMixin:
         layout.addWidget(name, 1)
 
         if battery is None:
-            level = QLabel("Немає даних")
+            level = QLabel(tr("Немає даних"))
             level.setStyleSheet(
                 f"color: {colors['secondary']}; font-size: 12px;"
             )
@@ -169,7 +170,7 @@ class OverviewPageMixin:
         failed = bool(self.last_error)
 
         self.overview_status.setText(
-            self.update_status_text() or "Оновлення пристроїв..."
+            self.update_status_text() or tr("Оновлення пристроїв...")
         )
         self.overview_status.setToolTip(self.last_error)
         self.overview_status.set_color(

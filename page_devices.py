@@ -22,7 +22,6 @@ from qfluentwidgets import (
     Action,
     FluentIcon,
     PrimaryPushButton,
-    PushButton,
     SmoothScrollArea,
     RoundMenu,
     TransparentToolButton,
@@ -34,6 +33,7 @@ from winotify import Notification, audio
 from app_theme import CRITICAL_LEVEL, THEMES
 from bt_pairing import PairingThread, is_bluetooth_address
 from device_icons import DEFAULT_KIND, detect_device_type, device_pixmap
+from language import current_language, keep_translated, tr
 from threads import start_thread
 from tray_icon import make_tray_icon, taskbar_is_light
 from tray_popup import BOTTOM_MARGIN, HEADER_HEIGHT, SIDE_MARGIN
@@ -42,6 +42,8 @@ from widgets import (
     DeviceRow,
     ElidedLabel,
     WindowsMonitorThread,
+    make_button,
+    plain,
 )
 
 # Як часто опитувати Windows про пристрої (мілісекунди).
@@ -88,6 +90,11 @@ def make_scroll_page(page, header):
     scroll.setWidgetResizable(True)
     scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
+    # Доріжка прокрутки: на кремовому тлі біла вибивалася б
+    scroll.delegate.vScrollBar.setGrooveColor(
+        QColor(THEMES["cream"]["hover"]), QColor(44, 44, 44, 245)
+    )
+
     content = QWidget()
     content.setObjectName("pageContent")
 
@@ -118,12 +125,12 @@ def update_muted_colors(theme_key):
     Бібліотека знає лише світлий і темний режими, тож відтінок для темного
     режиму беремо з поточної теми (у мідної він теплий)."""
 
-    dark_key = theme_key if theme_key != "light" else "dark"
+    dark_key = theme_key if theme_key != "cream" else "dark"
 
     for label in list(MUTED_LABELS):
         try:
             label.setTextColor(
-                QColor(THEMES["light"]["secondary"]),
+                QColor(THEMES["cream"]["secondary"]),
                 QColor(THEMES[dark_key]["secondary"])
             )
         except RuntimeError:
@@ -136,7 +143,7 @@ def muted(label, size=None):
     тож задаємо його через її ж метод, окремо для світлої й темної теми."""
 
     label.setTextColor(
-        QColor(THEMES["light"]["secondary"]),
+        QColor(THEMES["cream"]["secondary"]),
         QColor(THEMES["dark"]["secondary"])
     )
     MUTED_LABELS.append(label)
@@ -150,7 +157,10 @@ def muted(label, size=None):
 
 
 def page_header(title_text, subtitle_label=None, buttons=(), back=None):
-    """Верхній рядок сторінки: «Назад», назва й підпис ліворуч, кнопки праворуч."""
+    """Верхній рядок сторінки: «Назад», назва й підпис ліворуч, кнопки праворуч.
+
+    title_text — функція, що повертає назву поточною мовою, або None.
+    """
 
     header = QWidget()
     header.setFixedHeight(HEADER_HEIGHT)
@@ -163,7 +173,8 @@ def page_header(title_text, subtitle_label=None, buttons=(), back=None):
         row.addWidget(back)
 
     if title_text:
-        title = QLabel(title_text)
+        title = QLabel()
+        keep_translated(lambda: title.setText(title_text()))
         title.setFont(getFont(18, QFont.Weight.DemiBold))
         row.addWidget(title)
 
@@ -182,9 +193,10 @@ def page_header(title_text, subtitle_label=None, buttons=(), back=None):
 
 
 def section_label(text):
-    """Заголовок групи рядків."""
+    """Заголовок групи рядків. text — функція, що повертає його."""
 
-    label = muted(CaptionLabel(text))
+    label = muted(CaptionLabel())
+    keep_translated(lambda: label.setText(text()))
     label.setFont(getFont(13, QFont.Weight.DemiBold))
     return label
 
@@ -220,9 +232,9 @@ def settings_tooltip(new_version):
     """Підказка кнопки «Налаштування»."""
 
     if new_version:
-        return f"Налаштування. Доступна версія {new_version}"
+        return tr("Налаштування. Доступна версія {version}", version=new_version)
 
-    return "Налаштування"
+    return tr("Налаштування")
 
 
 class SectionToggle(QAbstractButton):
@@ -328,10 +340,10 @@ class DevicesPageMixin:
 
             row.addWidget(name_label, 1)
 
-            connect = PushButton("Підключити")
+            connect = make_button(tr("Підключити"))
             connect.setFixedSize(104, 32)
             connect.setCursor(Qt.CursorShape.PointingHandCursor)
-            connect.setAccessibleName(f"Підключити {name}")
+            connect.setAccessibleName(tr("Підключити {name}", name=name))
             connect.clicked.connect(
                 lambda _=False: self.reconnect_from_card(key)
             )
@@ -342,8 +354,8 @@ class DevicesPageMixin:
         more_button = TransparentToolButton(FluentIcon.MORE)
         more_button.setFixedSize(32, 32)
         more_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        more_button.setToolTip("Дії з пристроєм")
-        more_button.setAccessibleName(f"Дії з пристроєм {name}")
+        more_button.setToolTip(tr("Дії з пристроєм"))
+        more_button.setAccessibleName(tr("Дії з пристроєм {name}", name=name))
         more_button.clicked.connect(
             lambda _=False: self.show_card_menu(key)
         )
@@ -359,12 +371,12 @@ class DevicesPageMixin:
         self.windows_status.setFont(getFont(12))
 
         # Пошук і підключення нових пристроїв (сторінка «Додати пристрій»)
-        self.add_device_button = self.make_add_button("Додати")
+        self.add_device_button = self.make_add_button(lambda: tr("Додати"))
 
         self.dashboard_scroll, layout = make_scroll_page(
             self.dashboard,
             page_header(
-                "Пристрої",
+                lambda: tr("Пристрої"),
                 self.windows_status,
                 (self.make_refresh_button(), self.add_device_button)
             )
@@ -431,8 +443,8 @@ class DevicesPageMixin:
         button = TransparentToolButton()
         button.setFixedSize(32, 32)
         button.setCursor(Qt.CursorShape.PointingHandCursor)
-        button.setToolTip("Оновити")
-        button.setAccessibleName("Оновити")
+        keep_translated(lambda: button.setToolTip(tr("Оновити")))
+        keep_translated(lambda: button.setAccessibleName(tr("Оновити")))
         button.clicked.connect(self.refresh_now)
         self.refresh_buttons.append(button)
 
@@ -447,10 +459,11 @@ class DevicesPageMixin:
         self.refresh_icon_timer.setInterval(60)
         self.refresh_icon_timer.timeout.connect(self.rotate_refresh_icon)
 
-    def make_add_button(self, text="Додати пристрій"):
+    def make_add_button(self, text=lambda: tr("Додати пристрій")):
 
-        button = PrimaryPushButton(FluentIcon.ADD, text)
-        button.setAccessibleName("Додати пристрій")
+        button = PrimaryPushButton(FluentIcon.ADD, "")
+        keep_translated(lambda: button.setText(text()))
+        keep_translated(lambda: button.setAccessibleName(tr("Додати пристрій")))
         button.setFixedHeight(32)
         button.setCursor(Qt.CursorShape.PointingHandCursor)
         button.clicked.connect(self.open_add_device_page)
@@ -472,7 +485,8 @@ class DevicesPageMixin:
         self.error_label.setFont(getFont(13))
         row.addWidget(self.error_label, 1)
 
-        retry = PushButton("Повторити")
+        retry = make_button()
+        keep_translated(lambda: retry.setText(tr("Повторити")))
         retry.setFixedHeight(28)
         retry.setCursor(Qt.CursorShape.PointingHandCursor)
         retry.clicked.connect(self.refresh_now)
@@ -492,15 +506,18 @@ class DevicesPageMixin:
         layout.setContentsMargins(12, 0, 12, 0)
         layout.setSpacing(2)
 
-        title = CaptionLabel("Немає підключених пристроїв")
+        title = plain(CaptionLabel())
+        hint = muted(CaptionLabel(), 13)
+        keep_translated(lambda: title.setText(tr("Немає підключених пристроїв")))
+        keep_translated(
+            lambda: hint.setText(tr("Увімкніть пристрій або додайте новий"))
+        )
         title.setFont(getFont(15, QFont.Weight.DemiBold))
         center = Qt.AlignmentFlag.AlignHCenter
 
         layout.addStretch()
         layout.addWidget(title, 0, center)
-        layout.addWidget(muted(
-            CaptionLabel("Увімкніть пристрій або додайте новий"), 13
-        ), 0, center)
+        layout.addWidget(hint, 0, center)
         layout.addSpacing(8)
         layout.addWidget(self.make_add_button(), 0, center)
         layout.addStretch()
@@ -607,7 +624,7 @@ class DevicesPageMixin:
 
         # Далі опитування йде непомітно: напис не блимає кожні 30 секунд
         if not self.last_update_time and not self.last_error:
-            self.windows_status.setText("Оновлення пристроїв...")
+            self.windows_status.setText(tr("Оновлення пристроїв..."))
 
         self.monitor_thread = WindowsMonitorThread()
 
@@ -712,9 +729,9 @@ class DevicesPageMixin:
         text = f"{name}: {battery}%"
 
         if stale:
-            return f"{text}\nДані за {self.last_update_time}"
+            return tr("{text}\nДані за {time}", text=text, time=self.last_update_time)
 
-        return f"{text}. Зарядіть" if battery < CRITICAL_LEVEL else text
+        return tr("{text}. Зарядіть", text=text) if battery < CRITICAL_LEVEL else text
 
     def remove_device_card(self, key):
 
@@ -741,11 +758,24 @@ class DevicesPageMixin:
 
         return [str(key) for key in order] if isinstance(order, list) else []
 
-    def sort_device_cards(self):
-        """Порядок користувача, а без нього — найнижчий заряд угорі.
+    def manual_order(self):
+        """Чи вибрано в «Налаштуваннях» порядок «Вручну»."""
+        return self.settings.value("device_sort") == "manual"
 
-        Нові пристрої стають після впорядкованих. Пристрої без даних про
-        заряд — унизу.
+    def set_manual_order(self, manual):
+
+        self.settings.setValue("device_sort", "manual" if manual else "charge")
+        self.sort_device_cards()
+
+        # Далі рядки стоять так, як є, доки їх не перетягнуть
+        if manual:
+            self.save_device_order(self.cards_layout, self.disconnected_layout)
+
+    def sort_device_cards(self):
+        """Підключені: найнижчий заряд угорі, без даних — унизу.
+
+        Не підключені, а за порядку «Вручну» й підключені: так, як їх
+        розставив користувач, а нові — після них.
         """
 
         # Рядок саме тягнуть: порядок оновимо, коли його відпустять
@@ -753,14 +783,18 @@ class DevicesPageMixin:
             return
 
         places = {key: index for index, key in enumerate(self.device_order())}
+        manual = self.manual_order()
 
         def order(key):
-            battery = self.card_devices[key].get("battery")
+            device = self.card_devices[key]
+            battery = device.get("battery")
+            place = places.get(address_key(key), len(places))
+
             return (
-                places.get(address_key(key), len(places)),
+                0 if self.card_connected[key] and not manual else place,
                 battery is None,
                 battery or 0,
-                str(self.card_devices[key].get("name") or "").lower(),
+                str(device.get("name") or "").lower(),
             )
 
         for layout, connected in (
@@ -781,7 +815,10 @@ class DevicesPageMixin:
                     layout.insertWidget(index, card)
 
             for key in keys:
-                self.device_cards[key].set_movable(len(keys) > 1)
+                # Коли місце визначає заряд, перетягувати рядки нема сенсу
+                self.device_cards[key].set_movable(
+                    len(keys) > 1 and (manual or not connected)
+                )
 
     def drag_layout(self, key):
         return (
@@ -853,21 +890,21 @@ class DevicesPageMixin:
         card.set_outline(None)
 
         if save:
-            self.save_device_order()
+            self.save_device_order(layout)
 
         self.sort_device_cards()
 
-    def save_device_order(self):
-        """Запам'ятовує порядок рядків на сторінці.
+    def save_device_order(self, *layouts):
+        """Запам'ятовує порядок рядків у цих списках.
 
-        Пристрої, яких зараз немає на сторінці, лишаються на своїх місцях.
+        Решта пристроїв лишається на своїх місцях.
         """
 
         keys = {card: address_key(key) for key, card in self.device_cards.items()}
 
         shown = [
             keys[layout.itemAt(index).widget()]
-            for layout in (self.cards_layout, self.disconnected_layout)
+            for layout in layouts
             for index in range(layout.count())
         ]
 
@@ -876,12 +913,6 @@ class DevicesPageMixin:
         order = [next(rest) if key in shown else key for key in saved]
 
         self.settings.setValue("device_order", order + list(rest))
-
-    def reset_device_order(self):
-        """Повертає автоматичний порядок: найнижчий заряд угорі."""
-
-        self.settings.remove("device_order")
-        self.sort_device_cards()
 
     def update_sections(self):
         """Що показувати: список, порожній рядок, «Не підключені»."""
@@ -895,7 +926,7 @@ class DevicesPageMixin:
         # У порожньому рядку є своя така сама кнопка
         self.add_device_button.setVisible(connected > 0)
 
-        self.disconnected_toggle.setText(f"Не підключені ({count})")
+        self.disconnected_toggle.setText(tr("Не підключені ({count})", count=count))
         self.disconnected_toggle.setVisible(count > 0)
         self.disconnected_container.setVisible(
             count > 0 and self.disconnected_expanded
@@ -983,7 +1014,7 @@ class DevicesPageMixin:
                 continue
 
             found_devices[address.upper()] = {
-                "name": saved.get("name") or "Невідомий пристрій",
+                "name": saved.get("name") or tr("Невідомий пристрій"),
                 "address": address.upper(),
                 "kind": saved.get("kind"),
                 "status": "Disconnected",
@@ -1001,7 +1032,7 @@ class DevicesPageMixin:
         # Створюємо або оновлюємо картки
         for key, device in found_devices.items():
 
-            name = device.get("name") or "Невідомий пристрій"
+            name = device.get("name") or tr("Невідомий пристрій")
 
             connected = device.get("status") == "Connected"
 
@@ -1073,7 +1104,7 @@ class DevicesPageMixin:
 
             # Низький заряд видно не лише за кольором
             if battery is not None and battery < CRITICAL_LEVEL:
-                widgets["hint"].setText("Зарядіть")
+                widgets["hint"].setText(tr("Зарядіть"))
                 widgets["hint"].setStyleSheet(
                     f"color: {tc['text']}; font-size: 12px; font-weight: 600;"
                 )
@@ -1084,7 +1115,7 @@ class DevicesPageMixin:
                 )
 
             if battery is None:
-                widgets["battery_label"].setText("Немає даних")
+                widgets["battery_label"].setText(tr("Немає даних"))
                 widgets["battery_label"].setStyleSheet(
                     f"color: {tc['secondary']}; font-size: 13px;"
                 )
@@ -1116,7 +1147,7 @@ class DevicesPageMixin:
             ):
                 continue
 
-            name = device.get("name") or "Bluetooth-пристрій"
+            name = device.get("name") or tr("Bluetooth-пристрій")
             kind, _label = detect_device_type(name, device.get("kind"))
             tray_devices[key] = (name, kind, int(battery))
 
@@ -1172,7 +1203,7 @@ class DevicesPageMixin:
         if device is None or widgets is None:
             return
 
-        name = device.get("name") or "Пристрій"
+        name = device.get("name") or tr("Пристрій")
         address = str(device.get("address") or "")
         saved = address_key(address) in {
             address_key(item["address"]) for item in self.saved_device_list()
@@ -1181,7 +1212,7 @@ class DevicesPageMixin:
         menu = RoundMenu(parent=self)
         self.style_menu(menu)
 
-        forget = Action(FluentIcon.DELETE, "Забути пристрій")
+        forget = Action(FluentIcon.DELETE, tr("Забути пристрій"))
         forget.setEnabled(
             is_bluetooth_address(address)
             and (self.unpair_thread is None or not self.unpair_thread.isRunning())
@@ -1192,19 +1223,11 @@ class DevicesPageMixin:
         menu.addAction(forget)
 
         if saved:
-            remove = Action(FluentIcon.REMOVE, "Прибрати зі списку")
+            remove = Action(FluentIcon.REMOVE, tr("Прибрати зі списку"))
             remove.triggered.connect(
                 lambda _=False: self.remove_saved_device(address, name)
             )
             menu.addAction(remove)
-
-        if self.device_order():
-            automatic = Action(FluentIcon.ALIGNMENT, "Упорядкувати за зарядом")
-            automatic.triggered.connect(
-                lambda _=False: self.reset_device_order()
-            )
-            menu.addSeparator()
-            menu.addAction(automatic)
 
         button = widgets["more"]
         # Меню відкривається ліворуч від кнопки: праворуч край віконця
@@ -1224,7 +1247,7 @@ class DevicesPageMixin:
         if device is None or self.unpair_thread is not None:
             return
 
-        name = device.get("name") or "Пристрій"
+        name = device.get("name") or tr("Пристрій")
         address = str(device.get("address") or "")
 
         thread = PairingThread("reconnect", address)
@@ -1236,7 +1259,7 @@ class DevicesPageMixin:
         self.unpair_thread = thread
         start_thread(thread)
 
-        self.show_message(f"{name}: підключення...")
+        self.show_message(tr("{name}: підключення...", name=name))
 
     def card_action_finished(self, name, ok, message):
 
@@ -1257,11 +1280,11 @@ class DevicesPageMixin:
     def confirm_forget_device(self, name, address):
 
         self.ask(
-            f"Забути {name}?",
-            "Пристрій буде видалено з Windows і з цього списку. "
+            tr("Забути {name}?", name=name),
+            tr("Пристрій буде видалено з Windows і з цього списку. "
             "Щоб користуватися ним знову, його треба буде підключити "
-            "кнопкою «Додати пристрій» або в Параметрах Windows.",
-            "Забути", "Скасувати",
+            "кнопкою «Додати пристрій» або в Параметрах Windows."),
+            tr("Забути"), tr("Скасувати"),
             lambda yes: self.forget_device(name, address) if yes else None
         )
 
@@ -1307,12 +1330,14 @@ class DevicesPageMixin:
         self.render_search()
 
         if not quiet:
-            self.show_message(f"{name or 'Пристрій'}: прибрано зі списку.")
+            self.show_message(tr(
+                "{name}: прибрано зі списку.", name=name or tr("Пристрій")
+            ))
 
     def show_windows_error(self, error):
 
         # Подробиці — у підказці й журналі, на екрані лише суть
-        self.last_error = str(error) or "Невідома помилка"
+        self.last_error = str(error) or tr("Невідома помилка")
         self.show_update_status()
         self.redraw_last_devices()
 
@@ -1323,9 +1348,9 @@ class DevicesPageMixin:
             return self.last_update_text
 
         if not self.last_update_time:
-            return "Не вдалося отримати дані"
+            return tr("Не вдалося отримати дані")
 
-        return f"Не вдалося оновити. Дані за {self.last_update_time}"
+        return tr("Не вдалося оновити. Дані за {time}", time=self.last_update_time)
 
     def show_update_status(self):
 
@@ -1368,10 +1393,10 @@ class DevicesPageMixin:
 
         # Від вищого порогу до нижчого: (поріг, перемикач, заголовок)
         thresholds = [
-            (50, self.notify_buttons[50], "Заряд знижується"),
-            (20, self.notify_buttons[20], "Низький заряд"),
-            (10, self.notify_buttons[10], "Критичний заряд"),
-            (5, self.notify_buttons[5], "Майже розряджено"),
+            (50, self.notify_buttons[50], tr("Заряд знижується")),
+            (20, self.notify_buttons[20], tr("Низький заряд")),
+            (10, self.notify_buttons[10], tr("Критичний заряд")),
+            (5, self.notify_buttons[5], tr("Майже розряджено")),
         ]
 
         # Пороги, які заряд щойно перетнув і про які ще не повідомляли
@@ -1410,7 +1435,11 @@ class DevicesPageMixin:
 
         self.show_test_toast(
             title,
-            f"{device_name}: залишилося {battery_level}% заряду{ending}"
+            tr(
+                "{device_name}: залишилося {battery_level}% заряду{ending}",
+                device_name=device_name, battery_level=battery_level,
+                ending=ending
+            )
         )
 
 
@@ -1467,6 +1496,9 @@ def address_key(address):
 
 def device_count_text(count):
     """"1 пристрій", "2 пристрої", "5 пристроїв"."""
+
+    if current_language() == "en":
+        return f"{count} device" if count == 1 else f"{count} devices"
 
     if count % 10 == 1 and count % 100 != 11:
         word = "пристрій"

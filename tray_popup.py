@@ -32,13 +32,13 @@ from PySide6.QtWidgets import (
 from qfluentwidgets import (
     FluentIcon,
     PrimaryPushButton,
-    PushButton,
     TransparentToolButton,
 )
 from qfluentwidgets.common.font import getFont
 
 from app_theme import battery_fill
-from widgets import ElidedLabel, NoticeMark
+from language import keep_translated, tr
+from widgets import ElidedLabel, NoticeMark, make_button
 from windows_version import is_windows_11
 
 POPUP_WIDTH = 400
@@ -138,7 +138,7 @@ def foreground_is_foreign():
 class NavButton(QAbstractButton):
     """Кнопка внизу віконця: значок, назва й риска під вибраною сторінкою."""
 
-    def __init__(self, icon, text, parent=None):
+    def __init__(self, icon, parent=None):
         super().__init__(parent)
 
         self._icon = icon
@@ -148,12 +148,16 @@ class NavButton(QAbstractButton):
         # Рамку показуємо, лише коли на кнопку перейшли клавішею Tab
         self._focus_frame = False
 
-        self.setText(text)
-        self.setAccessibleName(text)
         self.setCheckable(True)
         self.setFixedHeight(40)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+
+    def set_text(self, text):
+        self.setText(text)
+        self.setAccessibleName(text)
+        # Напис стоїть по центру, тож зсувається і значок
+        self._place_mark()
 
     def set_colors(self, colors):
         self._colors = colors
@@ -300,8 +304,10 @@ class TrayWindow(QWidget):
         self.footer.setObjectName("popupFooter")
         self.footer.setFixedHeight(FOOTER_HEIGHT)
 
-        self.devices_nav = NavButton(FluentIcon.IOT, "Пристрої")
-        self.settings_nav = NavButton(FluentIcon.SETTING, "Налаштування")
+        self.devices_nav = NavButton(FluentIcon.IOT)
+        self.settings_nav = NavButton(FluentIcon.SETTING)
+        keep_translated(lambda: self.devices_nav.set_text(tr("Пристрої")))
+        keep_translated(lambda: self.settings_nav.set_text(tr("Налаштування")))
 
         # Знак на шестерні: вийшла нова версія
         self.new_version_mark = NoticeMark(16, True, self.settings_nav)
@@ -309,7 +315,7 @@ class TrayWindow(QWidget):
         self.settings_nav.set_mark(self.new_version_mark)
 
         self.dialog_yes = PrimaryPushButton()
-        self.dialog_no = PushButton()
+        self.dialog_no = make_button()
 
         for buttons in (
             (self.devices_nav, self.settings_nav),
@@ -353,7 +359,7 @@ class TrayWindow(QWidget):
         self.band_label.setFont(getFont(13))
         row.addWidget(self.band_label, 1)
 
-        self.band_button = PushButton()
+        self.band_button = make_button()
         self.band_button.setFixedHeight(28)
         self.band_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.band_button.clicked.connect(lambda: self._close_band(True))
@@ -362,8 +368,8 @@ class TrayWindow(QWidget):
         close = TransparentToolButton(FluentIcon.CLOSE)
         close.setFixedSize(28, 28)
         close.setCursor(Qt.CursorShape.PointingHandCursor)
-        close.setToolTip("Закрити")
-        close.setAccessibleName("Закрити")
+        keep_translated(lambda: close.setToolTip(tr("Закрити")))
+        keep_translated(lambda: close.setAccessibleName(tr("Закрити")))
         close.clicked.connect(lambda: self._close_band(False))
         row.addWidget(close)
 

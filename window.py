@@ -21,6 +21,13 @@ from qfluentwidgets import (
 from app_theme import THEME_ACCENTS, THEMES, battery_fill
 from desktop_widget import DEFAULT_SIZE, DesktopWidget, size_value
 from device_icons import DEFAULT_KIND
+from language import (
+    current_language,
+    keep_translated,
+    load_language,
+    set_language,
+    tr,
+)
 from tray_icon import (
     keep_icon_near_clock,
     make_no_devices_icon,
@@ -64,7 +71,21 @@ class BluetoothMonitor(
 ):
 
     def __init__(self):
+        settings = QSettings(
+            "BluetoothDeviceMonitor",
+            "BluetoothDeviceMonitor"
+        )
+
+        # Перевіряємо до інших записів у налаштування (див. was_updated)
+        first_run = not settings.allKeys()
+        whats_new_pending = was_updated(settings)
+
+        # До super(): він уже створює кнопки з текстом
+        load_language(settings, first_run)
+
         super().__init__()
+        self.settings = settings
+        self.whats_new_pending = whats_new_pending
         self.force_quit = False
 
         self.setWindowTitle("Bluetooth Battery")
@@ -90,14 +111,9 @@ class BluetoothMonitor(
         self.tray_state = {}
         self.monitor_thread = None
 
-        # Збереження налаштувань
-        self.settings = QSettings(
-            "BluetoothDeviceMonitor",
-            "BluetoothDeviceMonitor"
-        )
-
-        # Перевіряємо до інших записів у налаштування (див. was_updated)
-        self.whats_new_pending = was_updated(self.settings)
+        # «Світлу» тему замінила «Кремова»
+        if self.settings.value("theme") == "Світла":
+            self.settings.setValue("theme", "Кремова")
 
         # Тема "Неон" прибрана: збережену стару тему міняємо на темну
         if self.settings.value("theme", DEFAULT_THEME) not in THEME_KEYS:
@@ -119,24 +135,7 @@ class BluetoothMonitor(
         self.app_tray_state = None
         self.update_app_tray_icon(None, taskbar_is_light())
 
-        # Контекстне меню в стилі Windows 11 (тема підхоплюється сама)
-        self.tray_menu = RoundMenu(parent=self)
-
-        open_action = Action(FluentIcon.IOT, "Пристрої")
-        open_action.triggered.connect(self.show_window)
-
-        settings_action = Action(FluentIcon.SETTING, "Налаштування")
-        settings_action.triggered.connect(self.show_settings_page)
-
-        exit_action = Action(FluentIcon.CLOSE, "Вихід")
-        exit_action.triggered.connect(self.exit_application)
-
-        self.tray_menu.addAction(open_action)
-        self.tray_menu.addAction(settings_action)
-        self.tray_menu.addSeparator()
-        self.tray_menu.addAction(exit_action)
-
-        self.apply_tray_menu_theme()
+        self.make_tray_menu()
 
         # Віджет заряду поверх усіх вікон (вмикається в «Налаштуваннях»)
         self.desktop_widget = DesktopWidget(
@@ -151,7 +150,9 @@ class BluetoothMonitor(
 
         # Значок програми в треї видно, лише коли немає жодного значка
         # пристрою (нічого не підключено): тоді програму відкривають через нього
-        self.tray_icon.setToolTip("Bluetooth Battery: немає підключених пристроїв")
+        keep_translated(lambda: self.tray_icon.setToolTip(
+            tr("Bluetooth Battery: немає підключених пристроїв")
+        ))
         self.tray_icon.activated.connect(self.on_tray_activated)
         self.tray_icon.show()
 
@@ -175,6 +176,27 @@ class BluetoothMonitor(
 
         # Чи вийшла нова версія програми
         self.update_checker.start_background()
+
+    def make_tray_menu(self):
+        """Контекстне меню в стилі Windows 11 (тема підхоплюється сама)."""
+
+        self.tray_menu = RoundMenu(parent=self)
+
+        open_action = Action(FluentIcon.IOT, tr("Пристрої"))
+        open_action.triggered.connect(self.show_window)
+
+        settings_action = Action(FluentIcon.SETTING, tr("Налаштування"))
+        settings_action.triggered.connect(self.show_settings_page)
+
+        exit_action = Action(FluentIcon.CLOSE, tr("Вихід"))
+        exit_action.triggered.connect(self.exit_application)
+
+        self.tray_menu.addAction(open_action)
+        self.tray_menu.addAction(settings_action)
+        self.tray_menu.addSeparator()
+        self.tray_menu.addAction(exit_action)
+
+        self.apply_tray_menu_theme()
 
     def init_interfaces(self):
 
@@ -278,6 +300,46 @@ class BluetoothMonitor(
         self.set_refresh_icon()
         self.apply_tray_menu_theme()
 
+    # -------------------------
+    # Мова
+    # -------------------------
+
+    def apply_language(self, code):
+        """Кнопка мови в «Налаштуваннях»: змінює всі написи без перезапуску."""
+
+        if code == current_language():
+            return
+
+        # Постійні написи (див. keep_translated)
+        set_language(self.settings, code)
+
+        # Далі те, що залежить від стану програми
+        self.message.hide()
+        self.translate_update_row()
+
+        if self._band_actions is not None:
+            self.offer_news()
+
+        self.tray_menu.deleteLater()
+        self.make_tray_menu()
+
+        if self.last_update_time:
+            self.show_update_time()
+
+        self.show_update_status()
+
+        # Рядки й підказки пристроїв створюємо заново
+        for key in list(self.device_cards):
+            self.remove_device_card(key)
+
+        self.overview_state = None
+        self.tray_state.clear()
+        self.redraw_last_devices()
+
+        # Текст помилки підключення готовий лише попередньою мовою
+        self.pair_error = None
+        self.render_search()
+
     def apply_tray_menu_theme(self):
         """Кольори меню трею (ПКМ по значку)."""
 
@@ -321,7 +383,7 @@ class BluetoothMonitor(
         Мідна тема побудована на темному режимі з мідним акцентом.
         """
 
-        setTheme(Theme.LIGHT if key == "light" else Theme.DARK)
+        setTheme(Theme.LIGHT if key == "cream" else Theme.DARK)
         setThemeColor(THEME_ACCENTS[key])
 
     def apply_app_theme(self):
@@ -441,7 +503,7 @@ class BluetoothMonitor(
         for device in devices:
             name, battery = device["name"], device["battery"]
             device["tooltip"] = (
-                f"{name}: немає даних" if battery is None
+                tr("{name}: немає даних", name=name) if battery is None
                 else self.device_tray_tooltip(name, battery, stale)
             )
 
@@ -454,11 +516,11 @@ class BluetoothMonitor(
         self.style_menu(menu)
 
         for icon, text, action in (
-            (FluentIcon.IOT, "Пристрої", self.show_window),
-            (FluentIcon.SETTING, "Налаштування", self.show_settings_page),
+            (FluentIcon.IOT, tr("Пристрої"), self.show_window),
+            (FluentIcon.SETTING, tr("Налаштування"), self.show_settings_page),
             (None, "", None),
             # Перемикач у «Налаштуваннях» вимкне й сам віджет
-            (FluentIcon.HIDE, "Сховати віджет",
+            (FluentIcon.HIDE, tr("Сховати віджет"),
              lambda: self.widget_switch.setChecked(False)),
         ):
             if action is None:
@@ -510,8 +572,11 @@ class BluetoothMonitor(
         self.update_app_tray_icon(kind, light_taskbar)
 
         self.tray_icon.setToolTip(
-            f"Bluetooth Battery: підключено {device_count_text(count)}, заряд невідомий"
-            if count else "Bluetooth Battery: немає підключених пристроїв"
+            tr(
+                "Bluetooth Battery: підключено {devices}, заряд невідомий",
+                devices=device_count_text(count)
+            )
+            if count else tr("Bluetooth Battery: немає підключених пристроїв")
         )
 
         self.tray_icon.setVisible(not self.device_tray_icons)
@@ -556,7 +621,10 @@ class BluetoothMonitor(
     def mark_updated(self):
         # Час останнього оновлення: у заголовку сторінки й у віконці трею
         self.last_update_time = datetime.now().strftime("%H:%M")
-        self.last_update_text = f"Оновлено о {self.last_update_time}"
+        self.show_update_time()
+
+    def show_update_time(self):
+        self.last_update_text = tr("Оновлено о {time}", time=self.last_update_time)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -577,7 +645,7 @@ class BluetoothMonitor(
 
         if self.whats_new_pending:
             self.show_band(
-                f"Програму оновлено до {APP_VERSION}", "Що нового",
+                tr("Програму оновлено до {version}", version=APP_VERSION), tr("Що нового"),
                 self.show_whats_new, lambda: mark_seen(self.settings)
             )
 
@@ -586,15 +654,15 @@ class BluetoothMonitor(
             and not self.settings.value("tray_hint_shown", False, type=bool)
         ):
             self.show_band(
-                "Заряд біля годинника", "Як показати",
+                tr("Заряд біля годинника"), tr("Як показати"),
                 self.show_tray_hint,
                 lambda: self.settings.setValue("tray_hint_shown", True)
             )
 
     def show_whats_new(self):
         self.ask(
-            f"Що нового у версії {APP_VERSION}", changes_text(),
-            "Зрозуміло", "Відкрити на GitHub",
+            tr("Що нового у версії {version}", version=APP_VERSION), changes_text(),
+            tr("Зрозуміло"), tr("Відкрити на GitHub"),
             lambda read: None if read
             else QDesktopServices.openUrl(QUrl(RELEASE_PAGE))
         )
@@ -603,12 +671,12 @@ class BluetoothMonitor(
         """Windows 10: пояснює, як закріпити значок біля годинника."""
 
         self.ask(
-            "Показувати заряд біля годинника?",
-            "Windows 10 може сховати значок програми під стрілкою «^». "
+            tr("Показувати заряд біля годинника?"),
+            tr("Windows 10 може сховати значок програми під стрілкою «^». "
             "Щоб заряд було видно завжди, відкрийте параметри панелі задач, "
             "перейдіть до вибору значків і ввімкніть Bluetooth Battery. "
-            "Або просто перетягніть значок зі стрілки «^» до годинника.",
-            "Відкрити параметри", "Не зараз",
+            "Або просто перетягніть значок зі стрілки «^» до годинника."),
+            tr("Відкрити параметри"), tr("Не зараз"),
             lambda yes: QDesktopServices.openUrl(QUrl(WINDOWS_TASKBAR_URL))
             if yes else None
         )

@@ -17,6 +17,7 @@ import time
 import zipfile
 
 from app_log import log_dir
+from language import tr
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +107,7 @@ def unpack(archive, folder):
         os.remove(archive)
     except (OSError, zipfile.BadZipFile, RuntimeError) as error:
         logger.warning("Не вдалося розпакувати оновлення: %s", error)
-        raise UpdateError("Не вдалося розпакувати оновлення") from error
+        raise UpdateError(tr("Не вдалося розпакувати оновлення")) from error
 
     # Програма лежить в архіві в окремій теці або одразу в корені
     for path in [target] + [
@@ -116,7 +117,7 @@ def unpack(archive, folder):
             return path
 
     logger.warning("В архіві оновлення немає %s", " і ".join(PARTS))
-    raise UpdateError("Архів оновлення неповний")
+    raise UpdateError(tr("Архів оновлення неповний"))
 
 
 def launch(folder, *arguments):
@@ -138,7 +139,7 @@ def start_install(new_folder):
         launch(new_folder, APPLY_FLAG, install_dir(), str(os.getpid()))
     except OSError as error:
         logger.warning("Не вдалося запустити встановлення: %s", error)
-        raise UpdateError("Не вдалося запустити встановлення") from error
+        raise UpdateError(tr("Не вдалося запустити встановлення")) from error
 
 
 # -------------------------

@@ -10,6 +10,8 @@ from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
+from language import tr
+
 DEVICE_LABELS = {
     "mouse": "Миша",
     "headphones": "Навушники",
@@ -133,7 +135,7 @@ def detect_device_type(name, kind=None):
 
     kind = kind or kind_from_name(name) or DEFAULT_KIND
 
-    return kind, DEVICE_LABELS.get(kind, DEFAULT_LABEL)
+    return kind, tr(DEVICE_LABELS.get(kind, DEFAULT_LABEL))
 
 
 # Контурні значки в сітці 24x24 (лінія, округлі кінці)

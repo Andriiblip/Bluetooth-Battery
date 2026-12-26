@@ -1,0 +1,262 @@
+# Англійський переклад: український текст -> англійський (див. language.py).
+# Те, що стоїть у {дужках}, має лишитися без змін.
+
+ENGLISH = {
+    # Сторінки й меню
+    "Пристрої": "Devices",
+    "Налаштування": "Settings",
+    "Вихід": "Exit",
+    "Назад": "Back",
+    "Закрити": "Close",
+    "Скасувати": "Cancel",
+    "Повторити": "Retry",
+    "Оновити": "Update",
+    "Сховати віджет": "Hide widget",
+
+    # Типи пристроїв
+    "Миша": "Mouse",
+    "Навушники": "Headphones",
+    "Клавіатура": "Keyboard",
+    "Телефон": "Phone",
+    "Колонка": "Speaker",
+    "Смартгодинник": "Smartwatch",
+    "Геймпад": "Gamepad",
+    "Bluetooth-пристрій": "Bluetooth device",
+    "Пристрій": "Device",
+    "Невідомий пристрій": "Unknown device",
+    "Без назви": "Unnamed",
+    "Невідома адреса": "Unknown address",
+
+    # Список пристроїв
+    "Підключити": "Connect",
+    "Підключити {name}": "Connect {name}",
+    "Дії з пристроєм": "Device actions",
+    "Дії з пристроєм {name}": "Actions for {name}",
+    "Додати": "Add",
+    "Додати пристрій": "Add device",
+    "Немає підключених пристроїв": "No connected devices",
+    "Увімкніть пристрій або додайте новий": "Turn on a device or add a new one",
+    "Не підключені ({count})": "Not connected ({count})",
+    "Зарядіть": "Charge now",
+    "Немає даних": "No data",
+    "Забути пристрій": "Forget device",
+    "Прибрати зі списку": "Remove from list",
+    "{name}: підключення...": "{name}: connecting...",
+    "{name}: прибрано зі списку.": "{name}: removed from the list.",
+    "Забути {name}?": "Forget {name}?",
+    "Пристрій буде видалено з Windows і з цього списку. "
+    "Щоб користуватися ним знову, його треба буде підключити "
+    "кнопкою «Додати пристрій» або в Параметрах Windows.":
+        "The device will be removed from Windows and from this list. "
+        "To use it again, connect it with the “Add device” button "
+        "or in Windows Settings.",
+    "Забути": "Forget",
+
+    # Стан оновлення даних
+    "Оновлення пристроїв...": "Updating devices...",
+    "Оновлено о {time}": "Updated at {time}",
+    "Невідома помилка": "Unknown error",
+    "Не вдалося отримати дані": "Couldn't get data",
+    "Не вдалося оновити. Дані за {time}": "Couldn't update. Data from {time}",
+    "Windows не відповіла вчасно": "Windows didn't respond in time",
+
+    # Трей і віджет
+    "{text}\nДані за {time}": "{text}\nData from {time}",
+    "{text}. Зарядіть": "{text}. Charge now",
+    "{name}: немає даних": "{name}: no data",
+    "Bluetooth Battery: віджет": "Bluetooth Battery: widget",
+    "Bluetooth Battery: немає підключених пристроїв":
+        "Bluetooth Battery: no connected devices",
+    "Bluetooth Battery: підключено {devices}, заряд невідомий":
+        "Bluetooth Battery: {devices} connected, charge unknown",
+
+    # Сповіщення про заряд
+    "Заряд знижується": "Battery is going down",
+    "Низький заряд": "Low battery",
+    "Критичний заряд": "Critical battery",
+    "Майже розряджено": "Almost empty",
+    "{device_name}: залишилося {battery_level}% заряду{ending}":
+        "{device_name}: {battery_level}% battery left{ending}",
+
+    # Додавання пристрою
+    "Параметри Bluetooth": "Bluetooth settings",
+    "Параметри Bluetooth у Windows": "Bluetooth settings in Windows",
+    "Шукати знову": "Search again",
+    "Шукаємо пристрої поруч": "Searching for nearby devices",
+    "Увімкніть на пристрої режим сполучення. Це триває близько 10 секунд.":
+        "Turn on pairing mode on the device. This takes about 10 seconds.",
+    "Не вдалося виконати пошук": "Search failed",
+    "Перевірте, чи ввімкнено Bluetooth": "Check that Bluetooth is turned on",
+    "Пристроїв не знайдено": "No devices found",
+    "Увімкніть на пристрої режим сполучення":
+        "Turn on pairing mode on the device",
+    "Поруч": "Nearby",
+    "Уже підключені": "Already connected",
+    "Немає потрібного пристрою? Увімкніть на ньому режим сполучення "
+    "й натисніть «Шукати знову».":
+        "Can't see your device? Turn on its pairing mode "
+        "and click “Search again”.",
+    "{name}\nАдреса: {address}\nСигнал: {signal}":
+        "{name}\nAddress: {address}\nSignal: {signal}",
+    "невідомий": "unknown",
+    "слабкий": "weak",
+    "середній": "fair",
+    "добрий": "good",
+    "сильний": "strong",
+    "{word} ({rssi} дБм)": "{word} ({rssi} dBm)",
+    "Підключено": "Connected",
+    "Не сполучено": "Not paired",
+    "Сполучено, не підключено": "Paired, not connected",
+    "Сполучено": "Paired",
+    "Стан невідомий": "Status unknown",
+    "Підключення... Підтвердьте на пристрої, якщо попросить":
+        "Connecting... Confirm on the device if asked",
+    " · у списку": " · in the list",
+    "Додано": "Added",
+    "PIN-код: {pin}": "PIN: {pin}",
+    "Введіть або підтвердьте його на пристрої":
+        "Enter or confirm it on the device",
+    "{message} Додано до списку.": "{message} Added to the list.",
+
+    # Результати підключення й видалення
+    "Пристрій підключено.": "Device connected.",
+    "Пристрій уже підключено.": "The device is already connected.",
+    "Пристрій уже сполучений з Windows.":
+        "The device is already paired with Windows.",
+    "Пристрій не готовий. Увімкніть на ньому режим сполучення й спробуйте ще раз.":
+        "The device isn't ready. Turn on its pairing mode and try again.",
+    "Не вдалося підключити пристрій.": "Couldn't connect the device.",
+    "Пристрій відхилив підключення.": "The device rejected the connection.",
+    "Пристрій уже підключений до іншого комп'ютера чи телефону.":
+        "The device is already in use by another computer or phone.",
+    "Помилка Bluetooth-адаптера.": "Bluetooth adapter error.",
+    "Час на підтвердження минув. Спробуйте ще раз.":
+        "Confirmation timed out. Try again.",
+    "Цей пристрій потрібно підключати через Параметри Windows.":
+        "This device has to be connected in Windows Settings.",
+    "Не вдалося підтвердити підключення (неправильний PIN?).":
+        "Couldn't confirm the connection (wrong PIN?).",
+    "Windows не підтримує цей пристрій.": "Windows doesn't support this device.",
+    "Пристрій не підтримує потрібний рівень захисту.":
+        "The device doesn't support the required security level.",
+    "Windows не дала дозволу на підключення.":
+        "Windows didn't allow the connection.",
+    "Пристрій надіслав некоректні дані.": "The device sent invalid data.",
+    "Підключення скасовано.": "Connection canceled.",
+    "Підключення вже виконується.": "Already connecting.",
+    "Цей пристрій вимагає ввести PIN. Підключіть його через Параметри Windows.":
+        "This device needs a PIN. Connect it in Windows Settings.",
+    "Підключення відхилено.": "Connection rejected.",
+    "Пристрій уже сполучений з іншим пристроєм. Скиньте його сполучення.":
+        "The device is paired with another device. Reset its pairing.",
+    "Пристрій видалено з Windows.": "The device was removed from Windows.",
+    "Пристрій уже не сполучений з Windows.":
+        "The device is no longer paired with Windows.",
+    "Видалення вже виконується.": "Already removing.",
+    "Windows не дала дозволу видалити пристрій.":
+        "Windows didn't allow the device to be removed.",
+    "Не вдалося видалити пристрій.": "Couldn't remove the device.",
+    "Некоректна Bluetooth-адреса: {address}":
+        "Invalid Bluetooth address: {address}",
+    "Пристрій не знайдено. Переконайтеся, що він увімкнений "
+    "і в режимі сполучення.":
+        "Device not found. Make sure it is turned on and in pairing mode.",
+    "Windows не може підключити цей пристрій звідси. "
+    "Спробуйте через Параметри Windows.":
+        "Windows can't connect this device from here. "
+        "Try Windows Settings.",
+    "Windows не змогла підключитися. Увімкніть пристрій, тримайте його "
+    "поруч і спробуйте ще раз.":
+        "Windows couldn't connect. Turn the device on, keep it nearby "
+        "and try again.",
+    "Windows не дала перезапустити аудіослужби (код {code}). "
+    "Спробуйте через Параметри Windows.":
+        "Windows didn't allow restarting the audio services (code {code}). "
+        "Try Windows Settings.",
+    "Цей пристрій підключається сам: увімкніть його або натисніть "
+    "на ньому кнопку.":
+        "This device connects by itself: turn it on or press a button on it.",
+    "Пристрій не сполучений з Windows. Натисніть «Підключити», щоб сполучити.":
+        "The device isn't paired with Windows. Click “Connect” to pair it.",
+    "Помилка Windows: {error}": "Windows error: {error}",
+
+    # Налаштування
+    "Сповіщення": "Notifications",
+    "Сповіщення про низький заряд": "Low battery notifications",
+    "Коли заряд опускається до порогу": "When the charge drops to a set level",
+    "Сповіщати за {level}% заряду": "Notify at {level}% charge",
+    "Оформлення": "Appearance",
+    "Тема програми": "App theme",
+    "Тема: {name}": "Theme: {name}",
+    "Темна": "Dark",
+    "Кремова": "Cream",
+    "Мідна": "Copper",
+    "Мова": "Language",
+    "Порядок пристроїв": "Device order",
+    "Найнижчий заряд завжди вгорі": "The lowest charge is always on top",
+    "Перетягуйте рядки мишею": "Drag the rows with the mouse",
+    "За зарядом": "By charge",
+    "Вручну": "Manual",
+    "Віджет": "Widget",
+    "Віджет заряду": "Battery widget",
+    "Значки пристроїв поверх усіх вікон": "Device icons on top of all windows",
+    "Розмір віджета": "Widget size",
+    "Розмір віджета: {name}": "Widget size: {name}",
+    "Розмір віджета від 0 до 100": "Widget size from 0 to 100",
+    "Малий": "Small",
+    "Середній": "Medium",
+    "Великий": "Large",
+    "Запуск": "Startup",
+    "Запускати разом із Windows": "Start with Windows",
+    "Після входу в систему": "After you sign in",
+
+    # Оновлення програми
+    "Оновлення": "Updates",
+    "Версія {version}": "Version {version}",
+    "Доступна версія {version}": "Version {version} is available",
+    "Налаштування. Доступна версія {version}":
+        "Settings. Version {version} is available",
+    "Зараз встановлено {version}": "You have {version}",
+    "Нові версії виходять на GitHub": "New versions come out on GitHub",
+    "Перевірити": "Check",
+    "Перевірити оновлення": "Check for updates",
+    "Відкрити на GitHub": "Open on GitHub",
+    "Перевіряємо…": "Checking…",
+    "Завантажуємо…": "Downloading…",
+    "Завантажуємо… {percent}%": "Downloading… {percent}%",
+    "Розпаковуємо…": "Unpacking…",
+    "Перезапускаємо…": "Restarting…",
+    "У вас найновіша версія": "You have the latest version",
+    "Немає зв'язку з GitHub": "Can't reach GitHub",
+    "Випусків на GitHub не знайдено": "No releases found on GitHub",
+    "Помилка GitHub, спробуйте пізніше": "GitHub error, try again later",
+    "Немає доступу до диска": "Can't access the disk",
+    "Не вдалося записати файл на диск": "Couldn't write the file to disk",
+    "Завантаження перервалося": "The download was interrupted",
+    "Архів оновлення пошкоджений": "The update archive is damaged",
+    "Архів оновлення неповний": "The update archive is incomplete",
+    "Не вдалося розпакувати оновлення": "Couldn't unpack the update",
+    "Не вдалося запустити встановлення": "Couldn't start the installation",
+    "Не вдалося встановити оновлення": "Couldn't install the update",
+
+    # «Що нового» і підказка про значок
+    "Програму оновлено до {version}": "Updated to {version}",
+    "Що нового": "What's new",
+    "Що нового у версії {version}": "What's new in version {version}",
+    "Зрозуміло": "Got it",
+    "Список змін є на сторінці випуску на GitHub.":
+        "See the list of changes on the GitHub release page.",
+    "Заряд біля годинника": "Charge next to the clock",
+    "Як показати": "Show me how",
+    "Показувати заряд біля годинника?": "Show the charge next to the clock?",
+    "Windows 10 може сховати значок програми під стрілкою «^». "
+    "Щоб заряд було видно завжди, відкрийте параметри панелі задач, "
+    "перейдіть до вибору значків і ввімкніть Bluetooth Battery. "
+    "Або просто перетягніть значок зі стрілки «^» до годинника.":
+        "Windows 10 may hide the app icon under the “^” arrow. "
+        "To always see the charge, open the taskbar settings, "
+        "go to the icon selection and turn on Bluetooth Battery. "
+        "Or just drag the icon from the “^” arrow to the clock.",
+    "Відкрити параметри": "Open settings",
+    "Не зараз": "Not now",
+}

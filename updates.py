@@ -18,6 +18,7 @@ from PySide6.QtNetwork import (
 )
 
 import update_install
+from language import tr
 from threads import start_thread
 from update_install import UpdateError
 
@@ -25,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 # Версія програми. Перед новим випуском збільшити тут і створити на GitHub
 # Release з таким самим тегом, наприклад v1.1.0, і zip-архівом програми
-APP_VERSION = "1.5.1"
+APP_VERSION = "1.5.2"
 
 GITHUB_REPO = "Andriiblip/Bluetooth-Battery"
 LATEST_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
@@ -96,7 +97,7 @@ class UnpackThread(QThread):
             self.failed.emit(str(error))
         except Exception:
             logger.exception("Не вдалося розпакувати оновлення")
-            self.failed.emit("Не вдалося розпакувати оновлення")
+            self.failed.emit(tr("Не вдалося розпакувати оновлення"))
 
 
 class UpdateChecker(QObject):
@@ -162,13 +163,13 @@ class UpdateChecker(QObject):
 
         if status is None:
             logger.warning("Перевірка оновлень: %s", error)
-            self._fail("Немає зв'язку з GitHub")
+            self._fail(tr("Немає зв'язку з GitHub"))
             return
 
         # Випусків ще немає, або репозиторій закритий
         if status == 404:
             logger.info("Перевірка оновлень: випусків не знайдено")
-            self._fail("Випусків на GitHub не знайдено")
+            self._fail(tr("Випусків на GitHub не знайдено"))
             return
 
         try:
@@ -187,7 +188,7 @@ class UpdateChecker(QObject):
 
         except (ValueError, KeyError, TypeError, AttributeError) as problem:
             logger.warning("Перевірка оновлень: HTTP %s, %s", status, problem)
-            self._fail("Помилка GitHub, спробуйте пізніше")
+            self._fail(tr("Помилка GitHub, спробуйте пізніше"))
             return
 
         if newer:
@@ -228,7 +229,7 @@ class UpdateDownloader(QObject):
             self._path = os.path.join(self._folder, "update.zip")
             self._file = open(self._path, "wb")
         except OSError as error:
-            self._fail("Немає доступу до диска", error)
+            self._fail(tr("Немає доступу до диска"), error)
             return
 
         self._hash = hashlib.sha256()
@@ -253,14 +254,14 @@ class UpdateDownloader(QObject):
         try:
             self._file.write(data)
         except OSError as error:
-            self._stop("Не вдалося записати файл на диск", error)
+            self._stop(tr("Не вдалося записати файл на диск"), error)
             return
 
         self._hash.update(data)
         self._received += len(data)
 
         if self._received > self._size:
-            self._stop("Архів оновлення пошкоджений", "зайві дані")
+            self._stop(tr("Архів оновлення пошкоджений"), "зайві дані")
             return
 
         self.progress.emit(self._received * 100 // self._size)
@@ -281,20 +282,20 @@ class UpdateDownloader(QObject):
         try:
             self._file.close()
         except OSError as error:
-            self._fail("Не вдалося записати файл на диск", error)
+            self._fail(tr("Не вдалося записати файл на диск"), error)
             return
 
         if self._problem:
             self._fail(self._problem, "завантаження зупинено")
 
         elif reply.error() != QNetworkReply.NetworkError.NoError:
-            self._fail("Завантаження перервалося", reply.errorString())
+            self._fail(tr("Завантаження перервалося"), reply.errorString())
 
         elif (
             self._received != self._size
             or self._hash.hexdigest() != self._sha256.lower()
         ):
-            self._fail("Архів оновлення пошкоджений", "не збігається sha256")
+            self._fail(tr("Архів оновлення пошкоджений"), "не збігається sha256")
 
         else:
             self.unpacking.emit()

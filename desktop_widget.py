@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QToolTip, QWidget
 
 from app_theme import THEMES, battery_color
 from device_icons import DEFAULT_KIND, DEVICE_LABELS, ICON_SHAPES
+from language import keep_translated, tr
 from window_place import screen_for
 
 COLORS = THEMES["dark"]
@@ -225,7 +226,7 @@ class DesktopWidget(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips)
-        self.setWindowTitle("Bluetooth Battery: віджет")
+        keep_translated(lambda: self.setWindowTitle(tr("Bluetooth Battery: віджет")))
         self.setCursor(Qt.CursorShape.OpenHandCursor)
 
         self._place = place
@@ -403,7 +404,7 @@ class DesktopWidget(QWidget):
     def tooltip_at(self, position):
 
         if not self._devices:
-            return "Немає підключених пристроїв"
+            return tr("Немає підключених пристроїв")
 
         for index, device in enumerate(self._devices):
             if cell_rect(index, self._look).contains(position):

@@ -22,6 +22,7 @@ from winrt.windows.storage.streams import DataReader
 
 from device_icons import kind_from_appearance, kind_from_class
 from gamepad_battery import is_switch_controller_name, read_switch_batteries
+from language import tr
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +91,7 @@ def run_with_timeout(work):
         return asyncio.run(limited())
 
     except asyncio.TimeoutError:
-        raise TimeoutError("Windows не відповіла вчасно") from None
+        raise TimeoutError(tr("Windows не відповіла вчасно")) from None
 
 
 def format_bluetooth_address(address):
@@ -637,7 +638,7 @@ class WindowsBluetoothManager:
                 log("AEP DEVICE:", info.name, address)
 
                 devices.append({
-                    "name": info.name or "Невідомий пристрій",
+                    "name": info.name or tr("Невідомий пристрій"),
                     "id": info.id,
                     "address": address or info.id,
                     "status": "Connected",

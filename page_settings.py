@@ -3,6 +3,7 @@
 #
 # SettingsPageMixin підмішується в BluetoothMonitor (window.py).
 
+
 from PySide6.QtCore import QRectF, Qt, QUrl
 from PySide6.QtGui import (
     QColor,
@@ -27,8 +28,6 @@ from qfluentwidgets import (
     CaptionLabel,
     FluentIcon,
     IconWidget,
-    PillPushButton,
-    PushButton,
     Slider,
     SwitchButton,
 )
@@ -38,6 +37,7 @@ from qfluentwidgets.components.widgets.slider import SliderHandle
 import startup
 from app_theme import THEMES, battery_color, battery_fill
 from desktop_widget import ARC_SPAN, ARC_START, SIZE_PRESETS
+from language import LANGUAGES, current_language, keep_translated, tr
 from page_devices import (
     make_scroll_page,
     muted,
@@ -45,7 +45,6 @@ from page_devices import (
     section_label,
     style_notice_button,
 )
-from page_search import style_disabled
 from update_install import UpdateError, can_install, start_install
 from updates import (
     APP_VERSION,
@@ -53,12 +52,18 @@ from updates import (
     UpdateChecker,
     UpdateDownloader,
 )
-from widgets import NoticeMark
+from widgets import (
+    NoticeMark,
+    PillButton,
+    make_button,
+    plain,
+    style_disabled,
+)
 
 # Назва теми в налаштуваннях -> ключ у THEMES
 THEME_KEYS = {
     "Темна": "dark",
-    "Світла": "light",
+    "Кремова": "cream",
     "Мідна": "copper",
 }
 DEFAULT_THEME = "Темна"
@@ -82,13 +87,12 @@ UPDATE_HINT = "Нові версії виходять на GitHub"
 class Swatch(QAbstractButton):
     """Кнопка вибору зі зразком: рамка, назва й позначка вибраного."""
 
-    def __init__(self, name, parent=None):
+    def __init__(self, parent=None):
         super().__init__(parent)
 
         self._accent = QColor()
         self._border = QColor()
 
-        self.setText(name)
         self.setCheckable(True)
         self.setFixedSize(96, 56)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -141,11 +145,14 @@ class ThemeSwatch(Swatch):
     """Кнопка вибору теми: маленький зразок вікна в її кольорах."""
 
     def __init__(self, name, parent=None):
-        super().__init__(name, parent)
+        super().__init__(parent)
 
         self._theme = THEME_KEYS[name]
         self._colors = THEMES[self._theme]
-        self.setAccessibleName(f"Тема: {name}")
+        keep_translated(lambda: self.setText(tr(name)))
+        keep_translated(
+            lambda: self.setAccessibleName(tr("Тема: {name}", name=tr(name)))
+        )
 
     def paintEvent(self, event):
 
@@ -177,11 +184,14 @@ class SizeSwatch(Swatch):
     def __init__(self, size, parent=None):
 
         name, self._radius, self._width = WIDGET_SIZES[size]
-        super().__init__(name, parent)
+        super().__init__(parent)
 
         self._colors = THEMES["dark"]
         self._theme = "dark"
-        self.setAccessibleName(f"Розмір віджета: {name.lower()}")
+        keep_translated(lambda: self.setText(tr(name)))
+        keep_translated(lambda: self.setAccessibleName(
+            tr("Розмір віджета: {name}", name=tr(name).lower())
+        ))
 
     def set_theme(self, theme):
         self._theme = theme
@@ -226,10 +236,11 @@ class SettingRow(QFrame):
 
     row — рядок, де керування праворуч; under — місце під назвою (stacked=True)
     для керування, яке праворуч не вміщується.
+    title і hint — функції, що повертають текст поточною мовою.
     """
 
     def __init__(
-        self, icon, title, hint="", height=SETTING_ROW_HEIGHT, stacked=False
+        self, icon, title, hint=None, height=SETTING_ROW_HEIGHT, stacked=False
     ):
         super().__init__()
 
@@ -260,11 +271,13 @@ class SettingRow(QFrame):
         text = QVBoxLayout()
         text.setSpacing(1)
         text.addStretch()
-        self.title_label = BodyLabel(title)
+        self.title_label = plain(BodyLabel())
+        keep_translated(lambda: self.title_label.setText(title()))
         text.addWidget(self.title_label)
 
         if hint:
-            self.hint_label = muted(CaptionLabel(hint))
+            self.hint_label = muted(CaptionLabel())
+            keep_translated(lambda: self.hint_label.setText(hint()))
             self.hint_label.setWordWrap(True)
             text.addWidget(self.hint_label)
 
@@ -365,36 +378,42 @@ class SettingsPageMixin:
     def init_settings_page(self):
 
         self.settings_scroll, layout = make_scroll_page(
-            self.settings_page, page_header("Налаштування")
+            self.settings_page, page_header(lambda: tr("Налаштування"))
         )
         self.settings_layout = layout
         layout.setSpacing(16)
 
         notify_row = self.make_notify_row()
         theme_row = self.make_theme_row()
+        language_row = self.make_language_row()
+        order_row = self.make_order_row()
         widget_row = self.make_widget_row()
         size_row = self.make_widget_size_row()
         update_row = self.make_update_row()
         startup_row = self.make_startup_row()
 
-        layout.addLayout(settings_group("Сповіщення", [notify_row]))
-        layout.addLayout(settings_group("Оформлення", [theme_row]))
-        layout.addLayout(settings_group("Віджет", [widget_row, size_row]))
+        layout.addLayout(settings_group(lambda: tr("Сповіщення"), [notify_row]))
+        layout.addLayout(settings_group(
+            lambda: tr("Оформлення"), [theme_row, language_row, order_row]
+        ))
+        layout.addLayout(settings_group(
+            lambda: tr("Віджет"), [widget_row, size_row]
+        ))
 
         # Окремим віджетом, бо група змінює місце (див. arrange_settings_page)
         self.update_group = QWidget()
-        group = settings_group("Оновлення", [update_row])
+        group = settings_group(lambda: tr("Оновлення"), [update_row])
         group.setContentsMargins(0, 0, 0, 0)
         self.update_group.setLayout(group)
         layout.addWidget(self.update_group)
         self.update_group_index = layout.indexOf(self.update_group)
 
-        layout.addLayout(settings_group("Запуск", [startup_row]))
+        layout.addLayout(settings_group(lambda: tr("Запуск"), [startup_row]))
 
         # Рядки, яким задаємо кольори теми
         self.setting_rows = [
-            notify_row, theme_row, widget_row, size_row, update_row,
-            startup_row,
+            notify_row, theme_row, language_row, order_row, widget_row,
+            size_row, update_row, startup_row,
         ]
 
         layout.addStretch()
@@ -420,8 +439,8 @@ class SettingsPageMixin:
 
         row = SettingRow(
             FluentIcon.RINGER,
-            "Сповіщення про низький заряд",
-            "Коли заряд опускається до порогу",
+            lambda: tr("Сповіщення про низький заряд"),
+            lambda: tr("Коли заряд опускається до порогу"),
             height=104, stacked=True
         )
 
@@ -429,15 +448,21 @@ class SettingsPageMixin:
         self.notify_buttons = {}
 
         for level, hint in (
-            (50, "Заряд знижується"),
-            (20, "Низький заряд"),
-            (10, "Критичний заряд"),
-            (5, "Майже розряджено"),
+            (50, lambda: tr("Заряд знижується")),
+            (20, lambda: tr("Низький заряд")),
+            (10, lambda: tr("Критичний заряд")),
+            (5, lambda: tr("Майже розряджено")),
         ):
-            button = PillPushButton(f"{level}%")
+            button = PillButton(f"{level}%")
             button.setFixedSize(72, 32)
-            button.setToolTip(hint)
-            button.setAccessibleName(f"Сповіщати за {level}% заряду")
+            keep_translated(
+                lambda button=button, hint=hint: button.setToolTip(hint())
+            )
+            keep_translated(
+                lambda button=button, level=level: button.setAccessibleName(
+                    tr("Сповіщати за {level}% заряду", level=level)
+                )
+            )
             button.setCheckable(True)
             button.setChecked(
                 self.settings.value(f"notifications/{level}", True, type=bool)
@@ -457,7 +482,10 @@ class SettingsPageMixin:
 
     def make_theme_row(self):
 
-        row = SettingRow(FluentIcon.PALETTE, "Тема програми", height=110, stacked=True)
+        row = SettingRow(
+            FluentIcon.PALETTE, lambda: tr("Тема програми"),
+            height=110, stacked=True
+        )
 
         group = QButtonGroup(self)
         current = self.settings.value("theme", DEFAULT_THEME)
@@ -479,12 +507,84 @@ class SettingsPageMixin:
 
         return row
 
+    def make_language_row(self):
+
+        # Слово другою мовою: щоб вибір знайшов і той, хто не розуміє поточної
+        row = SettingRow(
+            FluentIcon.LANGUAGE, lambda: tr("Мова"),
+            lambda: "Language" if current_language() == "uk" else "Мова",
+            height=104, stacked=True
+        )
+
+        # Код мови -> кнопка
+        self.language_buttons = self.add_choice(
+            row, LANGUAGES, current_language(), self.apply_language
+        )
+
+        for code, name in LANGUAGES.items():
+            self.language_buttons[code].setText(name)
+
+        return row
+
+    def make_order_row(self):
+        """Порядок підключених пристроїв: за зарядом або вручну."""
+
+        def hint():
+            if self.manual_order():
+                return tr("Перетягуйте рядки мишею")
+            return tr("Найнижчий заряд завжди вгорі")
+
+        row = SettingRow(
+            FluentIcon.ALIGNMENT, lambda: tr("Порядок пристроїв"), hint,
+            height=104, stacked=True
+        )
+
+        def choose(manual):
+            self.set_manual_order(manual)
+            row.hint_label.setText(hint())
+
+        # Чи вручну -> кнопка
+        self.order_buttons = self.add_choice(
+            row, (False, True), self.manual_order(), choose
+        )
+        keep_translated(
+            lambda: self.order_buttons[False].setText(tr("За зарядом"))
+        )
+        keep_translated(
+            lambda: self.order_buttons[True].setText(tr("Вручну"))
+        )
+
+        return row
+
+    def add_choice(self, row, values, current, on_chosen):
+        """Кнопки, з яких вибрано одну. Повертає: значення -> кнопка."""
+
+        group = QButtonGroup(self)
+        buttons = {}
+
+        for value in values:
+            button = PillButton()
+            button.setFixedSize(120, 32)
+            button.setCheckable(True)
+            button.setChecked(value == current)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(
+                lambda _=False, value=value: on_chosen(value)
+            )
+            group.addButton(button)
+            buttons[value] = button
+            row.under.addWidget(button)
+
+        row.under.addStretch()
+
+        return buttons
+
     def make_update_row(self):
 
         row = SettingRow(
             FluentIcon.UPDATE,
-            f"Версія {APP_VERSION}",
-            UPDATE_HINT
+            lambda: tr("Версія {version}", version=APP_VERSION),
+            lambda: tr(UPDATE_HINT)
         )
         self.update_row = row
         self.update_hint = row.hint_label
@@ -497,8 +597,11 @@ class SettingsPageMixin:
         # Триває завантаження: результати фонової перевірки чекають
         self.updating = False
 
-        self.update_button = PushButton("Перевірити")
-        self.update_button.setAccessibleName("Перевірити оновлення")
+        self.update_button = make_button()
+        self.show_update_action()
+        keep_translated(
+            lambda: self.update_button.setAccessibleName(tr("Перевірити оновлення"))
+        )
         self.update_button.setFixedHeight(32)
         self.update_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.update_button.clicked.connect(self.on_update_clicked)
@@ -511,10 +614,12 @@ class SettingsPageMixin:
 
         self.update_downloader = UpdateDownloader(self)
         self.update_downloader.progress.connect(
-            lambda percent: self.update_hint.setText(f"Завантажуємо… {percent}%")
+            lambda percent: self.update_hint.setText(
+                tr("Завантажуємо… {percent}%", percent=percent)
+            )
         )
         self.update_downloader.unpacking.connect(
-            lambda: self.update_hint.setText("Розпаковуємо…")
+            lambda: self.update_hint.setText(tr("Розпаковуємо…"))
         )
         self.update_downloader.ready.connect(self.install_update)
         self.update_downloader.failed.connect(self.on_download_failed)
@@ -527,7 +632,7 @@ class SettingsPageMixin:
         if self.new_version and self.can_self_update():
             self.updating = True
             self.update_button.setEnabled(False)
-            self.update_hint.setText("Завантажуємо…")
+            self.update_hint.setText(tr("Завантажуємо…"))
             self.update_downloader.start(self.update_checker.archive)
             return
 
@@ -536,7 +641,7 @@ class SettingsPageMixin:
             return
 
         self.update_button.setEnabled(False)
-        self.update_hint.setText("Перевіряємо…")
+        self.update_hint.setText(tr("Перевіряємо…"))
         self.update_checker.check()
 
     def on_update_available(self, version):
@@ -545,13 +650,14 @@ class SettingsPageMixin:
             return
 
         self.set_new_version(version)
-        self.update_button.setText(
-            "Оновити" if self.can_self_update() else "Відкрити на GitHub"
-        )
+        self.show_update_action()
 
         # Фонова перевірка не стирає текст помилки, яку ще не прочитали
-        if not self.update_checker.quiet or self.update_hint.text() == UPDATE_HINT:
-            self.finish_update_check(f"Зараз встановлено {APP_VERSION}")
+        if (
+            not self.update_checker.quiet
+            or self.update_hint.text() == tr(UPDATE_HINT)
+        ):
+            self.finish_update_check(tr("Зараз встановлено {version}", version=APP_VERSION))
 
     def on_up_to_date(self):
 
@@ -563,10 +669,10 @@ class SettingsPageMixin:
 
         if had_version:
             self.set_new_version("")
-            self.update_button.setText("Перевірити")
+            self.show_update_action()
 
         if had_version or not self.update_checker.quiet:
-            self.finish_update_check("У вас найновіша версія")
+            self.finish_update_check(tr("У вас найновіша версія"))
 
     def on_download_failed(self, text):
         self.updating = False
@@ -576,13 +682,48 @@ class SettingsPageMixin:
         """Показує або прибирає всі позначки про нову версію."""
 
         self.new_version = version
-        self.update_row.title_label.setText(
-            f"Доступна версія {version}" if version else f"Версія {APP_VERSION}"
-        )
+        self.show_version_title()
         self.update_mark.setVisible(bool(version))
         self.update_row.icon_widget.setVisible(not version)
         self.style_update_button()
         self.show_update_notice()
+
+    def show_version_title(self):
+        self.update_row.title_label.setText(
+            tr("Доступна версія {version}", version=self.new_version)
+            if self.new_version
+            else tr("Версія {version}", version=APP_VERSION)
+        )
+
+    def show_update_action(self):
+        """Напис на кнопці: що вона зробить зараз."""
+
+        if not self.new_version:
+            text = tr("Перевірити")
+        elif self.can_self_update():
+            text = tr("Оновити")
+        else:
+            text = tr("Відкрити на GitHub")
+
+        self.update_button.setText(text)
+
+    def translate_update_row(self):
+        """Після зміни мови: рядок оновлення залежить від його стану."""
+
+        self.show_version_title()
+        self.show_update_action()
+        self.show_update_notice()
+
+        if self.updating:
+            hint = tr("Завантажуємо…")
+        elif not self.update_button.isEnabled():
+            hint = tr("Перевіряємо…")
+        elif self.new_version:
+            hint = tr("Зараз встановлено {version}", version=APP_VERSION)
+        else:
+            hint = tr(UPDATE_HINT)
+
+        self.update_hint.setText(hint)
 
     def style_update_button(self):
 
@@ -609,14 +750,14 @@ class SettingsPageMixin:
             self.on_download_failed(str(error))
             return
 
-        self.update_hint.setText("Перезапускаємо…")
+        self.update_hint.setText(tr("Перезапускаємо…"))
         self.exit_application()
 
     def show_update_failed(self):
         """Файли замінити не вдалося: стара версія запустилася знову."""
 
         self.show_settings_page()
-        self.finish_update_check("Не вдалося встановити оновлення")
+        self.finish_update_check(tr("Не вдалося встановити оновлення"))
 
     def finish_update_check(self, text):
         self.update_hint.setText(text)
@@ -641,14 +782,16 @@ class SettingsPageMixin:
 
         row = SettingRow(
             FluentIcon.PIN,
-            "Віджет заряду",
-            "Значки пристроїв поверх усіх вікон"
+            lambda: tr("Віджет заряду"),
+            lambda: tr("Значки пристроїв поверх усіх вікон")
         )
 
         self.widget_switch = self.make_switch(
             self.widget_enabled(), self.set_widget_enabled
         )
-        self.widget_switch.setAccessibleName("Віджет заряду")
+        keep_translated(
+            lambda: self.widget_switch.setAccessibleName(tr("Віджет заряду"))
+        )
         row.row.addWidget(self.widget_switch)
 
         return row
@@ -657,7 +800,8 @@ class SettingsPageMixin:
         """Три готові розміри, а під ними повзунок від малого до великого."""
 
         row = SettingRow(
-            FluentIcon.ZOOM, "Розмір віджета", height=146, stacked=True
+            FluentIcon.ZOOM, lambda: tr("Розмір віджета"),
+            height=146, stacked=True
         )
 
         # Ключ розміру -> його зразок
@@ -679,7 +823,9 @@ class SettingsPageMixin:
         self.size_slider.setValue(self.widget_size())
         self.size_slider.setEnabled(self.widget_enabled())
         self.size_slider.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.size_slider.setAccessibleName("Розмір віджета від 0 до 100")
+        keep_translated(
+            lambda: self.size_slider.setAccessibleName(tr("Розмір віджета від 0 до 100"))
+        )
 
         # Ширина під «100», щоб повзунок не зсувався від зміни числа
         self.size_value_label = QLabel()
@@ -732,14 +878,16 @@ class SettingsPageMixin:
 
         row = SettingRow(
             FluentIcon.POWER_BUTTON,
-            "Запускати разом із Windows",
-            "Після входу в систему"
+            lambda: tr("Запускати разом із Windows"),
+            lambda: tr("Після входу в систему")
         )
 
         self.startup_checkbox = self.make_switch(
             self.is_startup_enabled(), self.toggle_startup
         )
-        self.startup_checkbox.setAccessibleName("Запускати разом із Windows")
+        keep_translated(
+            lambda: self.startup_checkbox.setAccessibleName(tr("Запускати разом із Windows"))
+        )
         row.row.addWidget(self.startup_checkbox)
 
         return row

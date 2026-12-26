@@ -1,10 +1,19 @@
 # «Що нового»: один раз після оновлення показує зміни нової версії.
 
+from language import current_language, tr
 from updates import APP_VERSION, parse_version
 
 # Перед новим випуском додати сюди зміни під тим самим номером, що й
-# APP_VERSION в updates.py. Кожен рядок — окремий пункт у списку
+# APP_VERSION в updates.py. Кожен рядок — окремий пункт у списку.
+# Те саме англійською — у CHANGES_EN нижче
 CHANGES = {
+    "1.5.2": (
+        "Додано англійську мову: її можна вибрати в налаштуваннях",
+        "Пристрій із найнижчим зарядом автоматично стає першим у списку",
+        "Порядок пристроїв можна вибрати: за зарядом або вручну",
+        "Світлу тему замінено на кремову",
+        "Виправлено положення знака оновлення",
+    ),
     "1.5.1": (
         "Значки пристроїв у треї впорядковано за зарядом: найнижчий зліва",
         "Повторний запуск відкриває вікно програми, а не ще одну копію",
@@ -24,6 +33,24 @@ CHANGES = {
     ),
     "1.3.0": (
         "Додано вікно змін після оновлення",
+    ),
+}
+
+# Для тих, хто вибрав англійську. Якщо версії тут немає, вікно запропонує
+# подивитися зміни на GitHub
+CHANGES_EN = {
+    "1.5.2": (
+        "English language support has been added: you can select it in the settings",
+        "The device with the lowest battery level automatically moves to the top of the list",
+        "You can sort the devices by battery level or manually",
+        "The light theme has been replaced with a cream theme",
+        "The position of the update icon has been corrected",
+    ),
+    "1.5.1": (
+        "Tray icons are sorted by charge: the lowest is on the left",
+        "Starting the app again opens its window instead of a second copy",
+        "An old record of a device no longer appears while the device is connected",
+        "The app starts faster and takes up less space and memory",
     ),
 }
 
@@ -58,9 +85,11 @@ def mark_seen(settings):
 
 
 def changes_text():
-    changes = CHANGES.get(APP_VERSION)
+    changes = (
+        CHANGES_EN if current_language() == "en" else CHANGES
+    ).get(APP_VERSION)
 
     if not changes:
-        return "Список змін є на сторінці випуску на GitHub."
+        return tr("Список змін є на сторінці випуску на GitHub.")
 
     return "\n\n".join(f"•  {change}" for change in changes)

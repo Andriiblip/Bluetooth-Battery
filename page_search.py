@@ -20,9 +20,7 @@ from qfluentwidgets import (
     FluentIcon,
     IndeterminateProgressBar,
     PrimaryPushButton,
-    PushButton,
     TransparentToolButton,
-    setCustomStyleSheet,
 )
 from qfluentwidgets.common.font import getFont
 
@@ -30,6 +28,7 @@ from app_theme import battery_color
 from bt_pairing import PairingThread, is_bluetooth_address
 from device_icons import detect_device_type, device_pixmap
 from device_manager import BluetoothScanner
+from language import keep_translated, tr
 from page_devices import (
     SectionToggle,
     address_key,
@@ -37,7 +36,7 @@ from page_devices import (
     page_header,
 )
 from threads import start_thread
-from widgets import BatteryRow, ElidedLabel
+from widgets import BatteryRow, ElidedLabel, make_button, style_disabled
 
 # Сторінка Bluetooth у Параметрах Windows
 WINDOWS_BLUETOOTH_URL = "ms-settings:bluetooth"
@@ -79,25 +78,27 @@ def signal_text(rssi):
     """Сила сигналу словами, для підказки рядка."""
 
     if rssi is None:
-        return "невідомий"
+        return tr("невідомий")
 
-    word = ("слабкий", "середній", "добрий", "сильний")[signal_bars(rssi) - 1]
+    word = tr(
+        ("слабкий", "середній", "добрий", "сильний")[signal_bars(rssi) - 1]
+    )
 
-    return f"{word} ({rssi} дБм)"
+    return tr("{word} ({rssi} дБм)", word=word, rssi=rssi)
 
 
 def device_state_text(device):
     """Стан пристрою в Windows для другого рядка."""
 
     if device.get("connected") is True:
-        return "Підключено"
+        return tr("Підключено")
     if device.get("paired") is False:
-        return "Не сполучено"
+        return tr("Не сполучено")
     if device.get("paired") is True:
         if device.get("connected") is False:
-            return "Сполучено, не підключено"
-        return "Сполучено"
-    return "Стан невідомий"
+            return tr("Сполучено, не підключено")
+        return tr("Сполучено")
+    return tr("Стан невідомий")
 
 
 def pair_action(device):
@@ -176,19 +177,6 @@ def text_label(text, color, size, bold=False):
     return label
 
 
-def style_disabled(button, colors):
-    """Неактивна кнопка лишається читабельною (у бібліотеки вона надто бліда)."""
-
-    qss = f"""
-        PushButton:disabled {{
-            color: {colors['secondary']};
-            background-color: {colors['card']};
-            border: 1px solid {colors['border']};
-        }}
-    """
-    setCustomStyleSheet(button, qss, qss)
-
-
 class SearchPageMixin:
     """Усе, що стосується сторінки "Додати пристрій"."""
 
@@ -212,18 +200,23 @@ class SearchPageMixin:
         back = TransparentToolButton(FluentIcon.LEFT_ARROW)
         back.setFixedSize(32, 32)
         back.setCursor(Qt.CursorShape.PointingHandCursor)
-        back.setToolTip("Назад")
-        back.setAccessibleName("Назад")
+        keep_translated(lambda: back.setToolTip(tr("Назад")))
+        keep_translated(lambda: back.setAccessibleName(tr("Назад")))
         back.clicked.connect(lambda: self.switchTo(self.dashboard))
 
         self.windows_bt_button = TransparentToolButton(FluentIcon.BLUETOOTH)
         self.windows_bt_button.setFixedSize(32, 32)
         self.windows_bt_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.windows_bt_button.setToolTip("Параметри Bluetooth у Windows")
-        self.windows_bt_button.setAccessibleName("Параметри Bluetooth у Windows")
+        keep_translated(
+            lambda: self.windows_bt_button.setToolTip(tr("Параметри Bluetooth у Windows"))
+        )
+        keep_translated(
+            lambda: self.windows_bt_button.setAccessibleName(tr("Параметри Bluetooth у Windows"))
+        )
         self.windows_bt_button.clicked.connect(open_windows_bluetooth)
 
-        self.scan_button = PushButton("Шукати знову")
+        self.scan_button = make_button()
+        keep_translated(lambda: self.scan_button.setText(tr("Шукати знову")))
         self.scan_button.setFixedHeight(32)
         self.scan_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.scan_button.clicked.connect(self.start_scan)
@@ -231,7 +224,7 @@ class SearchPageMixin:
         self.scanner_scroll, layout = make_scroll_page(
             self.scanner_page,
             page_header(
-                "Додати пристрій",
+                lambda: tr("Додати пристрій"),
                 buttons=(self.windows_bt_button, self.scan_button),
                 back=back
             )
@@ -300,7 +293,7 @@ class SearchPageMixin:
         })
 
     def show_scan_error(self, error):
-        self.scan_error = str(error) or "Невідома помилка"
+        self.scan_error = str(error) or tr("Невідома помилка")
 
     def scan_finished(self):
 
@@ -375,15 +368,15 @@ class SearchPageMixin:
 
         if self.scanning:
             self.search_list.addWidget(self.make_message_row(
-                "Шукаємо пристрої поруч",
-                "Увімкніть на пристрої режим сполучення. "
-                "Це триває близько 10 секунд."
+                tr("Шукаємо пристрої поруч"),
+                tr("Увімкніть на пристрої режим сполучення. "
+                "Це триває близько 10 секунд.")
             ))
 
         elif self.scan_error:
             row = self.make_message_row(
-                "Не вдалося виконати пошук",
-                "Перевірте, чи ввімкнено Bluetooth",
+                tr("Не вдалося виконати пошук"),
+                tr("Перевірте, чи ввімкнено Bluetooth"),
                 button=True, error=True
             )
             # Технічні подробиці: у підказці й журналі
@@ -395,8 +388,8 @@ class SearchPageMixin:
 
         elif self.last_scan_devices is not None:
             self.search_list.addWidget(self.make_message_row(
-                "Пристроїв не знайдено",
-                "Увімкніть на пристрої режим сполучення",
+                tr("Пристроїв не знайдено"),
+                tr("Увімкніть на пристрої режим сполучення"),
                 button=True
             ))
 
@@ -437,7 +430,7 @@ class SearchPageMixin:
                 ))
 
         for title, group in (
-            ("Поруч", nearby), ("Уже підключені", connected)
+            (tr("Поруч"), nearby), (tr("Уже підключені"), connected)
         ):
             if group:
                 label = text_label(
@@ -455,7 +448,7 @@ class SearchPageMixin:
                 expanded = not nearby and not connected
 
             toggle = SectionToggle()
-            toggle.setText(f"{UNNAMED_DEVICE} ({len(unnamed)})")
+            toggle.setText(f"{tr(UNNAMED_DEVICE)} ({len(unnamed)})")
             toggle.setChecked(expanded)
             toggle.set_color(colors["secondary"])
             toggle.setProperty("focusKey", "unnamed")
@@ -466,8 +459,8 @@ class SearchPageMixin:
                 add_rows(unnamed)
 
         self.search_list.addWidget(text_label(
-            "Немає потрібного пристрою? Увімкніть на ньому режим сполучення "
-            "й натисніть «Шукати знову».",
+            tr("Немає потрібного пристрою? Увімкніть на ньому режим сполучення "
+            "й натисніть «Шукати знову»."),
             colors["text"], 12
         ))
 
@@ -502,7 +495,7 @@ class SearchPageMixin:
             layout.addWidget(label)
 
         if button:
-            settings = PushButton("Параметри Bluetooth")
+            settings = make_button(tr("Параметри Bluetooth"))
             settings.setFixedHeight(32)
             settings.setCursor(Qt.CursorShape.PointingHandCursor)
             settings.clicked.connect(open_windows_bluetooth)
@@ -518,7 +511,7 @@ class SearchPageMixin:
 
         colors = self.theme_colors()
 
-        name = device.get("name") or UNNAMED_DEVICE
+        name = device.get("name") or tr(UNNAMED_DEVICE)
         address = device_address(device)
         rssi = device.get("rssi")
         action = pair_action(device)
@@ -533,7 +526,8 @@ class SearchPageMixin:
         row.set_state(None, self.theme_key())
         row.setMinimumHeight(ROW_HEIGHT)
         row.setToolTip(
-            f"{name}\nАдреса: {address}\nСигнал: {signal_text(rssi)}"
+            tr("{name}\nАдреса: {address}\nСигнал: {signal}", 
+               name=name, address=tr(address), signal=signal_text(rssi))
         )
 
         outer = QVBoxLayout(row)
@@ -564,13 +558,13 @@ class SearchPageMixin:
         ))
 
         if pairing:
-            hint = "Підключення... Підтвердьте на пристрої, якщо попросить"
+            hint = tr("Підключення... Підтвердьте на пристрої, якщо попросить")
         else:
             hint = device_state_text(device)
             if show_address:
                 hint += f" · {address}"
             if in_list and action is not None:
-                hint += " · у списку"
+                hint += tr(" · у списку")
 
         hint_label = ElidedLabel(hint, colors["secondary"])
         hint_label.setFont(getFont(12))
@@ -594,7 +588,8 @@ class SearchPageMixin:
 
         elif action is None and in_list:
             done = QLabel(
-                f"<span style='color: {colors['connected']};'>✓</span> Додано"
+                f"<span style='color: {colors['connected']};'>✓</span> "
+                + tr("Додано")
             )
             done.setTextFormat(Qt.TextFormat.RichText)
             done.setFixedWidth(ACTION_WIDTH)
@@ -603,8 +598,8 @@ class SearchPageMixin:
             layout.addWidget(done)
 
         else:
-            text_on_button = "Додати" if action is None else "Підключити"
-            button = (PushButton if action is None else PrimaryPushButton)(
+            text_on_button = tr("Додати") if action is None else tr("Підключити")
+            button = (make_button if action is None else PrimaryPushButton)(
                 text_on_button
             )
             button.setFixedSize(ACTION_WIDTH, 32)
@@ -659,10 +654,10 @@ class SearchPageMixin:
         layout.addSpacing(6)
 
         layout.addWidget(text_label(
-            f"PIN-код: {self.pairing_pin}", colors["text"], 20, bold=True
+            tr("PIN-код: {pin}", pin=self.pairing_pin), colors["text"], 20, bold=True
         ))
         layout.addWidget(text_label(
-            "Введіть або підтвердьте його на пристрої", colors["text"], 13
+            tr("Введіть або підтвердьте його на пристрої"), colors["text"], 13
         ))
 
         return block
@@ -718,7 +713,9 @@ class SearchPageMixin:
         for device in self.last_scan_devices or []:
             if device_address(device).upper() == address.upper():
                 device["paired"] = True
-                if "підключено" in message.lower():
+                if message in (
+                    tr("Пристрій підключено."), tr("Пристрій уже підключено.")
+                ):
                     device["connected"] = True
 
         self.add_device(name, address)
@@ -727,7 +724,7 @@ class SearchPageMixin:
         QTimer.singleShot(3000, self.refresh_windows_devices)
         QTimer.singleShot(RETURN_DELAY_MS, self.return_after_pairing)
 
-        self.show_result(name, f"{message} Додано до списку.", True)
+        self.show_result(name, tr("{message} Додано до списку.", message=message), True)
 
     def return_after_pairing(self):
         """Показує додані пристрої, якщо користувач не почав щось інше."""

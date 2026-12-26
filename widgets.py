@@ -6,6 +6,13 @@ import logging
 from PySide6.QtCore import QRectF, QSize, Qt, QThread, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QLabel, QSizePolicy, QWidget
+from qfluentwidgets import (
+    PillPushButton,
+    PushButton,
+    TogglePushButton,
+    isDarkTheme,
+    setCustomStyleSheet,
+)
 
 from app_theme import THEMES, battery_color, battery_fill
 from windows_device_manager import get_bluetooth_devices
@@ -297,3 +304,88 @@ class DeviceRow(BatteryRow):
         painter.drawRoundedRect(
             QRectF(self.rect()).adjusted(1, 1, -1, -1), self._radius, self._radius
         )
+
+
+# -------------------------
+# Віджети бібліотеки в кольорах кремової теми
+# -------------------------
+# Світлий режим бібліотеки вмикає лише кремова тема, тож її кольори задаємо
+# один раз: під час зміни теми бібліотека сама бере потрібний варіант.
+
+def cream_button_style():
+
+    c = THEMES["cream"]
+
+    return f"""
+        PushButton {{
+            color: {c['text']};
+            background-color: {c['button']};
+            border: 1px solid {c['button_border']};
+            border-radius: 6px;
+        }}
+        PushButton:hover {{
+            background-color: {c['hover']};
+        }}
+        PushButton:pressed {{
+            background-color: {c['bar_bg']};
+        }}
+    """
+
+
+def make_button(text=""):
+    """Звичайна кнопка."""
+
+    button = PushButton(text)
+    setCustomStyleSheet(button, cream_button_style(), "")
+
+    return button
+
+
+def style_disabled(button, colors):
+    """Неактивна кнопка лишається читабельною (у бібліотеки вона надто бліда)."""
+
+    qss = f"""
+        PushButton:disabled {{
+            color: {colors['secondary']};
+            background-color: {colors['card']};
+            border: 1px solid {colors['border']};
+        }}
+    """
+    # Акцентна кнопка (підклас) має власні кольори
+    plain_button = type(button) is PushButton
+
+    setCustomStyleSheet(
+        button, (cream_button_style() if plain_button else "") + qss, qss
+    )
+
+
+def plain(label):
+    """Підпис бібліотеки з основним кольором тексту."""
+
+    label.setTextColor(QColor(THEMES["cream"]["text"]), QColor("#FFFFFF"))
+
+    return label
+
+
+class PillButton(PillPushButton):
+    """Заокруглена кнопка вибору: невибрана в бібліотеки холодно-сіра."""
+
+    def paintEvent(self, event):
+
+        if self.isChecked() or isDarkTheme():
+            super().paintEvent(event)
+            return
+
+        c = THEMES["cream"]
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QColor(c["button_border"]))
+        painter.setBrush(QColor(c["hover" if self.isHover else "button"]))
+
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+        painter.end()
+
+        # Лише напис: без фону з PillPushButton
+        TogglePushButton.paintEvent(self, event)

@@ -14,6 +14,7 @@ import uuid
 
 from PySide6.QtCore import QThread, Signal
 
+from language import tr
 from threads import run_interruptible
 
 logger = logging.getLogger(__name__)
@@ -60,7 +61,7 @@ def address_to_int(address):
     digits = re.sub(r"[^0-9A-Fa-f]", "", str(address or ""))
 
     if len(digits) != 12:
-        raise ValueError(f"Некоректна Bluetooth-адреса: {address}")
+        raise ValueError(tr("Некоректна Bluetooth-адреса: {address}", address=address))
 
     return int(digits, 16)
 
@@ -169,20 +170,20 @@ async def pair_device(address, on_pin=None, device_id=None):
     try:
         if not devices:
             return False, (
-                "Пристрій не знайдено. Переконайтеся, що він увімкнений "
-                "і в режимі сполучення."
+                tr("Пристрій не знайдено. Переконайтеся, що він увімкнений "
+                "і в режимі сполучення.")
             )
 
         _device, info = devices[0]
         pairing = info.pairing
 
         if pairing.is_paired:
-            return True, PAIR_MESSAGES["ALREADY_PAIRED"]
+            return True, tr(PAIR_MESSAGES["ALREADY_PAIRED"])
 
         if not pairing.can_pair:
             return False, (
-                "Windows не може підключити цей пристрій звідси. "
-                "Спробуйте через Параметри Windows."
+                tr("Windows не може підключити цей пристрій звідси. "
+                "Спробуйте через Параметри Windows.")
             )
 
         show_pin = (
@@ -224,7 +225,7 @@ async def pair_device(address, on_pin=None, device_id=None):
             DevicePairingResultStatus.PAIRED,
             DevicePairingResultStatus.ALREADY_PAIRED,
         )
-        return ok, PAIR_MESSAGES.get(name, PAIR_MESSAGES["FAILED"])
+        return ok, tr(PAIR_MESSAGES.get(name, PAIR_MESSAGES["FAILED"]))
 
     finally:
         _close(devices)
@@ -241,7 +242,7 @@ async def unpair_device(address):
         paired = [info for _device, info in devices if info.pairing.is_paired]
 
         if not paired:
-            return True, UNPAIR_MESSAGES["ALREADY_UNPAIRED"]
+            return True, tr(UNPAIR_MESSAGES["ALREADY_UNPAIRED"])
 
         # Пристрій із двома режимами (Classic і BLE) видаляємо в обох
         for info in paired:
@@ -254,9 +255,11 @@ async def unpair_device(address):
                 DeviceUnpairingResultStatus.UNPAIRED,
                 DeviceUnpairingResultStatus.ALREADY_UNPAIRED,
             ):
-                return False, UNPAIR_MESSAGES.get(name, UNPAIR_MESSAGES["FAILED"])
+                return False, tr(
+                    UNPAIR_MESSAGES.get(name, UNPAIR_MESSAGES["FAILED"])
+                )
 
-        return True, UNPAIR_MESSAGES["UNPAIRED"]
+        return True, tr(UNPAIR_MESSAGES["UNPAIRED"])
 
     finally:
         _close(devices)
@@ -555,26 +558,25 @@ async def reconnect_device(address):
     if classic is not None and classic.device_information.pairing.is_paired:
         try:
             if classic.connection_status == BluetoothConnectionStatus.CONNECTED:
-                return True, "Пристрій уже підключено."
+                return True, tr("Пристрій уже підключено.")
 
             restarted, code = await asyncio.to_thread(restart_audio_services, address)
             logger.info("Перепідключення %s: служби %s, код %s", address, restarted, code)
 
             if code != 0:
                 return False, (
-                    f"Windows не дала перезапустити аудіослужби (код {code}). "
-                    "Спробуйте через Параметри Windows."
+                    tr("Windows не дала перезапустити аудіослужби (код {code}). Спробуйте через Параметри Windows.", code=code)
                 )
 
             if not restarted:
                 return False, (
-                    "Цей пристрій підключається сам: увімкніть його або натисніть "
-                    "на ньому кнопку."
+                    tr("Цей пристрій підключається сам: увімкніть його або натисніть "
+                    "на ньому кнопку.")
                 )
 
             if await _wait_connected(classic, 15):
-                return True, "Пристрій підключено."
-            return False, NOT_CONNECTED_MESSAGE
+                return True, tr("Пристрій підключено.")
+            return False, tr(NOT_CONNECTED_MESSAGE)
 
         finally:
             classic.close()
@@ -592,11 +594,11 @@ async def reconnect_device(address):
     if le is None or not le.device_information.pairing.is_paired:
         if le is not None:
             le.close()
-        return False, "Пристрій не сполучений з Windows. Натисніть «Підключити», щоб сполучити."
+        return False, tr("Пристрій не сполучений з Windows. Натисніть «Підключити», щоб сполучити.")
 
     try:
         if le.connection_status == BluetoothConnectionStatus.CONNECTED:
-            return True, "Пристрій уже підключено."
+            return True, tr("Пристрій уже підключено.")
 
         try:
             await le.get_gatt_services_async(BluetoothCacheMode.UNCACHED)
@@ -604,8 +606,8 @@ async def reconnect_device(address):
             logger.info("Запит служб BLE %s: %s", address, error)
 
         if await _wait_connected(le, 10):
-            return True, "Пристрій підключено."
-        return False, NOT_CONNECTED_MESSAGE
+            return True, tr("Пристрій підключено.")
+        return False, tr(NOT_CONNECTED_MESSAGE)
 
     finally:
         le.close()
@@ -682,6 +684,6 @@ class PairingThread(QThread):
 
         except Exception as error:
             logger.exception("Помилка дії %s для %s", self.action, self.address)
-            ok, message = False, f"Помилка Windows: {error}"
+            ok, message = False, tr("Помилка Windows: {error}", error=error)
 
         self.done.emit(ok, message)
