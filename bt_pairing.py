@@ -143,12 +143,15 @@ async def _from_device_id(device_id):
     return [(None, info)] if info is not None else []
 
 
-async def pair_device(address, on_pin=None, device_id=None):
+async def pair_device(address, on_pin=None, device_id=None, on_ask_pin=None):
     """Сполучає пристрій із Windows. Повертає (успіх, повідомлення).
 
     device_id — ідентифікатор із пошуку Windows (discover_unpaired). З ним
     сполучення йде так само, як у Параметрах Windows, і працює також для
     Classic-навушників, яких не бачить BLE-пошук.
+
+    on_ask_pin(відповідь): пристрій вимагає PIN, указаний в інструкції.
+    Його передають викликом відповідь(pin), а None скасовує сполучення.
     """
 
     from winrt.windows.devices.enumeration import (
@@ -192,23 +195,65 @@ async def pair_device(address, on_pin=None, device_id=None):
             DevicePairingKinds.CONFIRM_PIN_MATCH,
         )
 
+        loop = asyncio.get_running_loop()
+        waiting = []
+        cancelled = False
+
+        def ask_pin(args):
+
+            # Windows чекає, доки не викличемо complete()
+            deferral = args.get_deferral()
+
+            def finish(pin):
+                nonlocal cancelled
+
+                # Відповідь уже була, або сполучення закінчилося без неї
+                if finish not in waiting:
+                    return
+
+                waiting.remove(finish)
+
+                try:
+                    if pin:
+                        args.accept_with_pin(pin)
+                    else:
+                        cancelled = True
+                    deferral.complete()
+                except Exception:
+                    logger.exception("Не вдалося передати PIN-код")
+
+            def reply(pin):
+                try:
+                    loop.call_soon_threadsafe(finish, pin)
+                except RuntimeError:
+                    # Сполучення вже закінчилося
+                    pass
+
+            waiting.append(finish)
+            on_ask_pin(reply)
+
         def on_request(_sender, args):
             # Користувач уже натиснув «Підключити», тож запит підтверджуємо.
             # PIN показуємо, щоб його можна було ввести чи звірити на пристрої.
             try:
+                if args.pairing_kind == DevicePairingKinds.PROVIDE_PIN:
+                    ask_pin(args)
+                    return
+
                 if args.pairing_kind in show_pin and on_pin is not None:
                     on_pin(args.pin)
                 args.accept()
             except Exception:
                 logger.exception("Помилка під час підтвердження сполучення")
 
-        # Введення PIN з програми не підтримуємо: такі пристрої Windows
-        # поверне з REQUIRED_HANDLER_NOT_REGISTERED, і ми порадимо Параметри
         kinds = (
             DevicePairingKinds.CONFIRM_ONLY
             | DevicePairingKinds.DISPLAY_PIN
             | DevicePairingKinds.CONFIRM_PIN_MATCH
         )
+
+        if on_ask_pin is not None:
+            kinds |= DevicePairingKinds.PROVIDE_PIN
 
         custom = pairing.custom
         token = custom.add_pairing_requested(on_request)
@@ -218,6 +263,11 @@ async def pair_device(address, on_pin=None, device_id=None):
         finally:
             custom.remove_pairing_requested(token)
 
+            # Час минув або програму закривають: PIN уже не потрібен
+            for finish in list(waiting):
+                finish(None)
+                cancelled = False
+
         status = result.status
         name = status_name(status)
         logger.info("Сполучення %s: %s", address, name)
@@ -226,6 +276,10 @@ async def pair_device(address, on_pin=None, device_id=None):
             DevicePairingResultStatus.PAIRED,
             DevicePairingResultStatus.ALREADY_PAIRED,
         )
+
+        if cancelled and not ok:
+            name = "PAIRING_CANCELED"
+
         return ok, tr(PAIR_MESSAGES.get(name, PAIR_MESSAGES["FAILED"]))
 
     finally:
@@ -537,6 +591,12 @@ NOT_CONNECTED_MESSAGE = (
 )
 
 
+SELF_CONNECT_MESSAGE = (
+    "Цей пристрій підключається сам: увімкніть його або натисніть "
+    "на ньому кнопку."
+)
+
+
 async def reconnect_device(address):
     """Підключає вже сполучений пристрій. Повертає (успіх, повідомлення)."""
 
@@ -570,10 +630,7 @@ async def reconnect_device(address):
                 )
 
             if not restarted:
-                return False, (
-                    tr("Цей пристрій підключається сам: увімкніть його або натисніть "
-                    "на ньому кнопку.")
-                )
+                return False, tr(SELF_CONNECT_MESSAGE)
 
             if await _wait_connected(classic, 15):
                 return True, tr("Пристрій підключено.")
@@ -612,6 +669,141 @@ async def reconnect_device(address):
 
     finally:
         le.close()
+
+
+# ---------------------------------------------------------------------------
+# «Підключити» у списку: повернути зв'язок або сполучити
+# ---------------------------------------------------------------------------
+
+# Скільки шукати несполучений пристрій поруч (секунди)
+FIND_SECONDS = 12
+
+# Допоміжний BLE-запис навушників: «Buds(BLE)», «Buds_BLE», «LE-Buds»
+_BLE_MARK_RE = re.compile(r"^LE[\s_-]+|[\s_(\[-]+BLE[)\]]*$", re.IGNORECASE)
+
+
+def base_name(name):
+    """Назва без позначки BLE: однакова в обох записів навушників."""
+    return _BLE_MARK_RE.sub("", str(name or "").strip()).strip().casefold()
+
+
+def choose_for_pairing(devices, address, name, kind=None):
+    """Який зі знайдених пристроїв (discover_devices) сполучати.
+
+    Повертає (пристрій, None) або (None, повідомлення).
+    """
+
+    wanted = base_name(name)
+    same = [
+        device for device in devices
+        if device["address"].upper() == str(address).upper()
+        or (wanted and base_name(device["name"]) == wanted)
+    ]
+
+    # Звук іде через Classic. Сполучений BLE-запис навушників його не дасть
+    is_audio = (
+        kind in ("headphones", "speaker")
+        or wanted != str(name or "").strip().casefold()
+    )
+
+    def is_classic(device):
+        return device["device_id"].startswith("Bluetooth#")
+
+    new = [
+        device for device in same
+        if not device["paired"] and (is_classic(device) or not is_audio)
+    ]
+
+    exact = [
+        device for device in new
+        if device["address"].upper() == str(address).upper()
+    ]
+
+    # Classic видно лише в режимі сполучення, тож це точно потрібний запис
+    for group in (
+        exact,
+        [device for device in new if is_classic(device)],
+        new,
+        # Уже сполучений з іншою адресою: лишається підключити
+        [device for device in same if device["paired"]],
+    ):
+        if len(group) == 1:
+            return group[0], None
+
+        if group:
+            return None, tr(
+                "Поруч є кілька пристроїв із такою назвою. Виберіть потрібний "
+                "за допомогою кнопки «Додати»."
+            )
+
+    if same:
+        return None, tr(PAIR_MESSAGES["NOT_READY_TO_PAIR"])
+
+    return None, tr(
+        "Пристрій не знайдено. Переконайтеся, що він увімкнений "
+        "і в режимі сполучення."
+    )
+
+
+async def _is_paired(address):
+
+    devices = await _open_devices(address)
+
+    try:
+        return any(info.pairing.is_paired for _device, info in devices)
+    finally:
+        _close(devices)
+
+
+async def connect_device(
+    address, name="", kind=None, on_pin=None, on_search=None, on_found=None,
+    on_ask_pin=None
+):
+    """Підключає пристрій, а несполучений спершу знаходить і сполучає.
+
+    on_search: почався пошук; on_found(адреса, назва): сполучено запис
+    з іншою адресою. Повертає (успіх, повідомлення).
+    """
+
+    if await _is_paired(address):
+        return await reconnect_device(address)
+
+    if on_search is not None:
+        on_search()
+
+    device, message = choose_for_pairing(
+        await discover_devices(FIND_SECONDS), address, name, kind
+    )
+
+    if device is None:
+        logger.info("Для %s немає запису, який можна сполучити", address)
+        return False, message
+
+    if device["paired"]:
+        ok, message = await reconnect_device(device["address"])
+    else:
+        ok, message = await pair_device(
+            device["address"], on_pin, device["device_id"], on_ask_pin
+        )
+
+    if (
+        ok and on_found is not None
+        and device["address"].upper() != str(address).upper()
+    ):
+        on_found(device["address"], device["name"])
+
+    return ok, message
+
+
+async def repair_device(address, *args):
+    """Видаляє старе сполучення й сполучає пристрій заново."""
+
+    ok, message = await unpair_device(address)
+
+    if not ok:
+        return ok, message
+
+    return await connect_device(address, *args)
 
 
 # ---------------------------------------------------------------------------
@@ -788,17 +980,27 @@ class PairingThread(QThread):
     """Фонова дія з пристроєм.
 
     «pair» — сполучення, «reconnect» — підключення, «disconnect» — відключення,
-    «unpair» — видалення з Windows.
+    «unpair» — видалення з Windows, «connect» — підключення, а якщо пристрій
+    не сполучений, то й сполучення, «repair» — нове сполучення.
     """
 
     pin_shown = Signal(str)
+    # Треба ввести PIN: функція, якій його передати (див. pair_device)
+    pin_requested = Signal(object)
+    # Для «connect» і «repair»: див. connect_device
+    search_started = Signal()
+    found = Signal(str, str)
     done = Signal(bool, str)
 
-    def __init__(self, action, address, device_id=None, parent=None):
+    def __init__(
+        self, action, address, device_id=None, parent=None, name="", kind=None
+    ):
         super().__init__(parent)
         self.action = action
         self.address = address
         self.device_id = device_id
+        self.name = name
+        self.kind = kind
 
     def run(self):
 
@@ -808,11 +1010,22 @@ class PairingThread(QThread):
             # іде в окремому потоці, і asyncio.run чекає на його завершення
             if self.action == "pair":
                 work = pair_device(
-                    self.address, self.pin_shown.emit, self.device_id
+                    self.address, self.pin_shown.emit, self.device_id,
+                    self.pin_requested.emit
                 )
                 ok, message = asyncio.run(run_interruptible(self, work))
             elif self.action == "reconnect":
                 work = reconnect_device(self.address)
+                ok, message = asyncio.run(run_interruptible(self, work))
+            elif self.action in ("connect", "repair"):
+                action = (
+                    connect_device if self.action == "connect" else repair_device
+                )
+                work = action(
+                    self.address, self.name, self.kind, self.pin_shown.emit,
+                    self.search_started.emit, self.found.emit,
+                    self.pin_requested.emit
+                )
                 ok, message = asyncio.run(run_interruptible(self, work))
             elif self.action == "disconnect":
                 work = disconnect_device(self.address)

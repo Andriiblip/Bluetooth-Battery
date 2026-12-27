@@ -4,7 +4,14 @@
 import logging
 
 from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QThread, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtGui import (
+    QColor,
+    QFontMetrics,
+    QPainter,
+    QPainterPath,
+    QPalette,
+    QPen,
+)
 from PySide6.QtWidgets import QApplication, QLabel, QSizePolicy, QWidget
 from qfluentwidgets import (
     PillPushButton,
@@ -334,8 +341,15 @@ class DeviceRow(BatteryRow):
 
     def mouseReleaseEvent(self, event):
 
-        if event.button() != Qt.MouseButton.LeftButton:
-            return
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._release()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        # Віконце сховали посеред перетягування: кнопку вже не почуємо
+        self._release()
+
+    def _release(self):
 
         self._pressed_at = None
 
@@ -367,6 +381,62 @@ class DeviceRow(BatteryRow):
         painter.drawRoundedRect(
             QRectF(self.rect()).adjusted(1, 1, -1, -1), self._radius, self._radius
         )
+
+
+class RowDrag:
+    """Рядок DeviceRow, який саме тягнуть списком layout.
+
+    Рядок вийнято зі списку, а його місце тримає порожній віджет.
+    Рядки списку мають бути однакові заввишки.
+    """
+
+    def __init__(self, card, layout, scroll, outline):
+
+        self.card = card
+        self._layout = layout
+        self._scroll = scroll
+
+        index = layout.indexOf(card)
+        self._step = card.height() + layout.spacing()
+        # Де в списку перше місце
+        self._top = card.y() - index * self._step
+        self._start = card.y() - scroll.verticalScrollBar().value()
+
+        self._gap = QWidget()
+        self._gap.setFixedHeight(card.height())
+
+        layout.removeWidget(card)
+        layout.insertWidget(index, self._gap)
+
+        card.set_outline(outline)
+        card.raise_()
+
+    def move(self, offset):
+        """offset: на скільки курсор відійшов від початку."""
+
+        last = self._layout.count() - 1
+        y = self._start + offset + self._scroll.verticalScrollBar().value()
+        y = max(0, min(y - self._top, last * self._step))
+
+        self.card.move(self.card.x(), self._top + y)
+
+        # Довгий список прокручується за рядком
+        self._scroll.ensureWidgetVisible(self.card, 0, 8)
+
+        index = round(y / self._step)
+
+        if self._layout.indexOf(self._gap) != index:
+            self._layout.removeWidget(self._gap)
+            self._layout.insertWidget(index, self._gap)
+
+    def finish(self):
+        """Ставить рядок на вибране місце."""
+
+        index = self._layout.indexOf(self._gap)
+        self._layout.removeWidget(self._gap)
+        self._gap.deleteLater()
+        self._layout.insertWidget(index, self.card)
+        self.card.set_outline(None)
 
 
 # -------------------------
@@ -402,6 +472,34 @@ def make_button(text=""):
     setCustomStyleSheet(button, cream_button_style(), "")
 
     return button
+
+
+def style_line_edit(edit, colors):
+    """Поле введення в кольорах теми."""
+
+    border = colors.get("button_border", colors["border"])
+    qss = f"""
+        LineEdit, LineEdit:hover {{
+            color: {colors['text']};
+            background-color: {colors['background']};
+            border: 1px solid {border};
+            border-bottom: 1px solid {colors['secondary']};
+            border-radius: 5px;
+            padding: 0 10px;
+        }}
+        LineEdit:focus, LineEdit:focus:hover {{
+            background-color: {colors['background']};
+            border-bottom: 2px solid {colors['accent']};
+        }}
+    """
+    setCustomStyleSheet(edit, qss, qss)
+    edit.setCustomFocusedBorderColor(colors["accent"], colors["accent"])
+
+    palette = edit.palette()
+    palette.setColor(
+        QPalette.ColorRole.PlaceholderText, QColor(colors["secondary"])
+    )
+    edit.setPalette(palette)
 
 
 def style_disabled(button, colors):

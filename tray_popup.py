@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 
 from qfluentwidgets import (
     FluentIcon,
+    LineEdit,
     PrimaryPushButton,
     TransparentToolButton,
 )
@@ -38,7 +39,14 @@ from qfluentwidgets.common.font import getFont
 from app_theme import battery_fill
 from language import keep_translated, tr
 from notification_windows import notification_under_cursor
-from widgets import ElidedLabel, KeyboardFocus, NoticeMark, make_button
+from widgets import (
+    ElidedLabel,
+    KeyboardFocus,
+    NoticeMark,
+    make_button,
+    style_disabled,
+    style_line_edit,
+)
 from windows_version import is_windows_11
 
 POPUP_WIDTH = 400
@@ -54,6 +62,9 @@ BAND_HEIGHT = 40
 # Поля сторінок: разом із рамкою віконця виходить 12
 SIDE_MARGIN = 11
 BOTTOM_MARGIN = 10
+
+# PIN-код старих Bluetooth-пристроїв має до 16 знаків
+PIN_MAX_LENGTH = 16
 
 # Кнопка закриття стоїть поверх усіх сторінок у правому верхньому куті
 CLOSE_SIZE = 32
@@ -481,11 +492,23 @@ class TrayWindow(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.dialog_text)
         self.dialog_text.setAutoFillBackground(False)
+
+        # Поле для PIN-коду, у звичайних питаннях сховане
+        self.dialog_edit = LineEdit()
+        self.dialog_edit.setMaxLength(PIN_MAX_LENGTH)
+        self.dialog_edit.setFixedHeight(36)
+        self.dialog_edit.textChanged.connect(self._on_dialog_text)
+        self.dialog_edit.returnPressed.connect(self.dialog_yes.click)
+        self.dialog_edit.hide()
+        layout.addWidget(self.dialog_edit)
+        layout.addSpacing(8)
+
         layout.addWidget(scroll, 1)
 
         self.stackedWidget.addWidget(self.dialog_page)
 
         self._dialog_action = None
+        self._dialog_cancelled = None
         self._dialog_return = None
 
     # -------------------------
@@ -509,6 +532,10 @@ class TrayWindow(QWidget):
         # Пішли зі сторінки-питання інакше, ніж кнопкою: відповіді немає
         if page is not self.dialog_page:
             self._dialog_action = None
+            cancelled, self._dialog_cancelled = self._dialog_cancelled, None
+
+            if cancelled is not None:
+                cancelled()
 
         self.stackedWidget.setCurrentWidget(page)
         self.footer.setCurrentIndex(1 if page is self.dialog_page else 0)
@@ -523,8 +550,38 @@ class TrayWindow(QWidget):
 
         self.fit_to_page()
 
+    def ask_text(self, title, text, label, yes, no, action, cancelled):
+        """Питання з полем введення: action(текст) або cancelled(), якщо
+        користувач відмовився чи закрив сторінку."""
+
+        self.ask(
+            title, text, yes, no,
+            lambda answer: action(self.dialog_edit.text().strip())
+            if answer else cancelled()
+        )
+        self._dialog_cancelled = cancelled
+
+        self.dialog_edit.clear()
+        self.dialog_edit.setPlaceholderText(label)
+        self.dialog_edit.setAccessibleName(label)
+        self.dialog_edit.show()
+        self.dialog_yes.setEnabled(False)
+        self.dialog_edit.setFocus()
+
+    def _on_dialog_text(self, text):
+        self.dialog_yes.setEnabled(bool(text.strip()))
+
     def ask(self, title, text, yes, no, action):
         """Питання на окремій сторінці. action(True/False) — після відповіді."""
+
+        # Попереднє питання лишилося без відповіді
+        cancelled, self._dialog_cancelled = self._dialog_cancelled, None
+
+        if cancelled is not None:
+            cancelled()
+
+        self.dialog_edit.hide()
+        self.dialog_yes.setEnabled(True)
 
         current = self.stackedWidget.currentWidget()
 
@@ -543,6 +600,10 @@ class TrayWindow(QWidget):
     def _close_dialog(self, answer):
 
         action, self._dialog_action = self._dialog_action, None
+
+        if answer is not None:
+            self._dialog_cancelled = None
+
         self.switchTo(self._dialog_return)
 
         if action is not None and answer is not None:
@@ -808,6 +869,8 @@ class TrayWindow(QWidget):
         self.dialog_text.setStyleSheet(
             f"color: {colors['text']}; font-size: 14px; background: transparent;"
         )
+        style_line_edit(self.dialog_edit, colors)
+        style_disabled(self.dialog_yes, colors)
         self.dialog_page.setStyleSheet("QScrollArea { background: transparent; }")
 
     def paintEvent(self, event):

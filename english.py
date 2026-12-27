@@ -144,6 +144,14 @@ ENGLISH = {
     " · у списку": " · in the list",
     "Додано": "Added",
     "PIN-код: {pin}": "PIN: {pin}",
+    "Введіть PIN-код": "Enter your PIN",
+    "PIN-код": "PIN",
+    "Щоб підключити «{name}», введіть його PIN-код.":
+        "To connect “{name}”, enter its PIN.",
+    "Код зазвичай указано в інструкції до пристрою. "
+    "Найчастіше це 0000 або 1234.":
+        "The code is usually listed in the device's user manual. "
+        "Most often, it is 0000 or 1234.",
     "Введіть або підтвердьте його на пристрої":
         "Enter or confirm it on the device",
     "{message} Додано до списку.": "{message} Added to the list.",
@@ -208,6 +216,18 @@ ENGLISH = {
         "This device connects by itself: turn it on or press a button on it.",
     "Пристрій не сполучений з Windows. Натисніть «Підключити», щоб сполучити.":
         "The device isn't paired with Windows. Click “Connect” to pair it.",
+    "Поруч є кілька пристроїв із такою назвою. Виберіть потрібний "
+    "за допомогою кнопки «Додати».":
+        "There are several devices with this name listed nearby. "
+        "Select the one you want using the “Add” button.",
+    "Сполучити {name} знову?": "Pair {name} again?",
+    "Якщо пристроєм давно не користувалися або його скинули, "
+    "сполучіть його знову. Спершу ввімкніть на ньому режим "
+    "сполучення. Windows видалить старе сполучення і створить нове.":
+        "If the device hasn't been used in a while or has been reset, "
+        "pair it again. First, turn on pairing mode on the device. "
+        "Windows will remove the old pairing and create a new one.",
+    "Сполучити": "Pair",
     "Пристрій відключено.": "The device is disconnected.",
     "Пристрій уже відключено.": "The device is already disconnected.",
     "Пристрій одразу підключився знову. "

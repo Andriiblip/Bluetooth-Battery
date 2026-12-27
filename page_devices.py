@@ -31,7 +31,12 @@ from qfluentwidgets.common.font import getFont
 from winotify import Notification, audio
 
 from app_theme import CHARGE_NOW_LEVEL, THEMES
-from bt_pairing import PairingThread, is_bluetooth_address
+from bt_pairing import (
+    NOT_CONNECTED_MESSAGE,
+    SELF_CONNECT_MESSAGE,
+    PairingThread,
+    is_bluetooth_address,
+)
 from device_icons import DEFAULT_KIND, detect_device_type, device_pixmap
 from language import current_language, keep_translated, tr
 from threads import start_thread
@@ -45,6 +50,7 @@ from tray_popup import (
 from widgets import (
     BatteryRow,
     DeviceRow,
+    RowDrag,
     ElidedLabel,
     WindowsMonitorThread,
     make_button,
@@ -456,6 +462,10 @@ class DevicesPageMixin:
 
         # Дія з пристроєм у Windows, що виконується зараз
         self.unpair_thread = None
+        # Що підключають зараз: (ключ, назва, адреса, дія)
+        self.connecting = None
+        # Сторінка PIN-коду чекає на відповідь: кому її передати
+        self.pin_reply = None
 
         layout.addStretch()
 
@@ -675,12 +685,12 @@ class DevicesPageMixin:
             QTimer.singleShot(REFRESH_SPIN_MS, self.stop_refresh_animation)
 
     def update_device_tray_icons(self, devices, light_taskbar, stale):
-        """Значки пристроїв у треї: зліва найнижчий заряд.
+        """Значки пристроїв у треї: зліва той, що перший у списку.
 
         devices: ключ -> (назва, тип, заряд, прогноз).
 
         Пересувати значки Windows програмам не дозволяє. Тому вони стоять
-        на місці, а пристрої між ними розподіляємо за зарядом.
+        на місці, а пристрої між ними розподіляємо за порядком списку.
         """
 
         # Програма вже закривається: значки прибрано
@@ -702,10 +712,10 @@ class DevicesPageMixin:
             tray.activated.connect(self.on_tray_activated)
             trays.append(tray)
 
-        # За однакового заряду порядок сталий: за назвою
-        keys = sorted(devices, key=lambda key: (
-            devices[key][2], devices[key][0].casefold(), key
-        ))
+        place = self.connected_place()
+        keys = sorted(
+            devices, key=lambda key: place(key, devices[key][2], devices[key][0])
+        )
 
         self.device_tray_icons = dict(zip(keys, trays))
 
@@ -809,6 +819,33 @@ class DevicesPageMixin:
         if manual:
             self.save_device_order(self.cards_layout, self.disconnected_layout)
 
+        self.redraw_last_devices()
+
+    def connected_place(self):
+        """Функція (ключ, заряд, назва) -> місце підключеного пристрою.
+
+        Спільна для сторінки «Пристрої», короткого списку, панелі заряду
+        й трею, щоб порядок усюди був однаковий.
+        """
+
+        places = {}
+
+        if self.manual_order():
+            places = {
+                key: index for index, key in enumerate(self.device_order())
+            }
+
+        def place(key, battery, name):
+            return (
+                places.get(address_key(key), len(places)),
+                battery is None,
+                battery or 0,
+                name.casefold(),
+                key,
+            )
+
+        return place
+
     def sort_device_cards(self):
         """Підключені: найнижчий заряд угорі, без даних — унизу.
 
@@ -822,18 +859,16 @@ class DevicesPageMixin:
 
         places = {key: index for index, key in enumerate(self.device_order())}
         manual = self.manual_order()
+        connected_place = self.connected_place()
 
         def order(key):
             device = self.card_devices[key]
-            battery = device.get("battery")
-            place = places.get(address_key(key), len(places))
+            name = self.shown_name(key, device)
 
-            return (
-                0 if self.card_connected[key] and not manual else place,
-                battery is None,
-                battery or 0,
-                self.shown_name(key, device).lower(),
-            )
+            if self.card_connected[key]:
+                return connected_place(key, device.get("battery"), name)
+
+            return places.get(address_key(key), len(places)), name.casefold()
 
         for layout, connected in (
             (self.cards_layout, True),
@@ -865,49 +900,16 @@ class DevicesPageMixin:
         )
 
     def start_row_drag(self, key):
-        """Рядок виймаємо зі списку, а його місце тримає порожній віджет."""
 
-        card = self.device_cards[key]
-        layout = self.drag_layout(key)
-
-        gap = QWidget()
-        gap.setFixedHeight(card.height())
-
-        scroll_bar = self.dashboard_scroll.verticalScrollBar()
-        self.row_drag = (key, gap, card.y() - scroll_bar.value())
-
-        index = layout.indexOf(card)
-        layout.removeWidget(card)
-        layout.insertWidget(index, gap)
-
-        card.set_outline(self.theme_colors()["secondary"])
-        card.raise_()
+        self.row_drag = (key, RowDrag(
+            self.device_cards[key], self.drag_layout(key),
+            self.dashboard_scroll, self.theme_colors()["secondary"]
+        ))
 
     def move_dragged_row(self, offset):
 
-        if self.row_drag is None:
-            return
-
-        key, gap, start_y = self.row_drag
-        card = self.device_cards[key]
-        layout = self.drag_layout(key)
-
-        # Рядки групи однакові заввишки, тож місце рахуємо з координати
-        step = card.height() + layout.spacing()
-        last = layout.count() - 1
-        scroll_bar = self.dashboard_scroll.verticalScrollBar()
-        y = max(0, min(start_y + offset + scroll_bar.value(), last * step))
-
-        card.move(card.x(), y)
-
-        # Довгий список прокручується за рядком
-        self.dashboard_scroll.ensureWidgetVisible(card, 0, 8)
-
-        index = round(y / step)
-
-        if layout.indexOf(gap) != index:
-            layout.removeWidget(gap)
-            layout.insertWidget(index, gap)
+        if self.row_drag is not None:
+            self.row_drag[1].move(offset)
 
     def finish_row_drag(self, save=True):
         """Ставить рядок на вибране місце й запам'ятовує порядок."""
@@ -915,37 +917,35 @@ class DevicesPageMixin:
         if self.row_drag is None:
             return
 
-        key, gap, _start_y = self.row_drag
+        key, drag = self.row_drag
         self.row_drag = None
-
-        card = self.device_cards[key]
-        layout = self.drag_layout(key)
-
-        index = layout.indexOf(gap)
-        layout.removeWidget(gap)
-        gap.deleteLater()
-        layout.insertWidget(index, card)
-        card.set_outline(None)
+        drag.finish()
 
         if save:
-            self.save_device_order(layout)
+            self.save_device_order(self.drag_layout(key))
 
         self.sort_device_cards()
 
+        # Трей, панель заряду й короткий список переставляємо одразу,
+        # не чекаючи наступного опитування
+        if save:
+            self.redraw_last_devices()
+
     def save_device_order(self, *layouts):
-        """Запам'ятовує порядок рядків у цих списках.
+        """Запам'ятовує порядок рядків у цих списках."""
 
-        Решта пристроїв лишається на своїх місцях.
-        """
+        keys = {card: key for key, card in self.device_cards.items()}
 
-        keys = {card: address_key(key) for key, card in self.device_cards.items()}
-
-        shown = [
+        self.save_order([
             keys[layout.itemAt(index).widget()]
             for layout in layouts
             for index in range(layout.count())
-        ]
+        ])
 
+    def save_order(self, keys):
+        """Запам'ятовує порядок цих пристроїв. Решта лишається на місцях."""
+
+        shown = [address_key(key) for key in keys]
         saved = self.device_order()
         rest = iter(shown)
         order = [next(rest) if key in shown else key for key in saved]
@@ -1389,8 +1389,9 @@ class DevicesPageMixin:
         for key in self.device_widgets:
             self.update_connect_button(key)
 
-    def reconnect_from_card(self, key):
-        """«Підключити» в рядку: повторне підключення сполученого пристрою."""
+    def reconnect_from_card(self, key, action="connect"):
+        """«Підключити» в рядку: повертає зв'язок, а несполучений пристрій
+        сполучає. action="repair" — сполучити заново."""
 
         device = self.card_devices.get(key)
 
@@ -1401,10 +1402,19 @@ class DevicesPageMixin:
         name = self.shown_name(key, device, "Пристрій")
         address = str(device.get("address") or "")
 
-        thread = PairingThread("reconnect", address)
-        thread.done.connect(
-            lambda ok, message, n=name: self.card_action_finished(n, ok, message)
+        thread = PairingThread(
+            action, address, name=device.get("name") or "",
+            kind=device.get("kind")
         )
+
+        # Сигнали приходять із потоків Windows, тому під'єднуємо методи вікна,
+        # а не lambda (див. pair_from_search)
+        self.connecting = (key, name, address, action)
+        thread.search_started.connect(self.connect_search_started)
+        thread.pin_shown.connect(self.show_connect_pin)
+        thread.pin_requested.connect(self.ask_connect_pin)
+        thread.found.connect(self.replace_connecting_address)
+        thread.done.connect(self.connect_finished)
 
         # Той самий слот, що й «Забути»
         self.set_device_thread(thread)
@@ -1413,6 +1423,139 @@ class DevicesPageMixin:
         self.show_message(
             tr("{name}: підключення…", name=name), duration=ACTION_MESSAGE_MS
         )
+
+    def connect_search_started(self):
+
+        self.show_message(
+            f"{self.connecting[1]}: "
+            f"{tr('Увімкніть на пристрої режим сполучення')}",
+            duration=ACTION_MESSAGE_MS
+        )
+
+    def show_connect_pin(self, pin):
+
+        name = self.connecting[1]
+        text = (
+            f"{tr('PIN-код: {pin}', pin=pin)}. "
+            f"{tr('Введіть або підтвердьте його на пристрої')}"
+        )
+
+        if not self.show_message(f"{name}: {text}", duration=ACTION_MESSAGE_MS):
+            self.show_test_toast(name, text)
+
+    def ask_connect_pin(self, reply):
+        self.ask_pin(self.connecting[1], reply)
+
+    def ask_pin(self, name, reply):
+        """Сторінка введення PIN-коду. reply(pin) або reply(None)."""
+
+        def send(pin):
+            self.pin_reply = None
+            reply(pin)
+            self.show_message(
+                tr("{name}: підключення…", name=name), duration=ACTION_MESSAGE_MS
+            )
+
+        def cancel():
+            self.pin_reply = None
+            reply(None)
+
+        self.ask_text(
+            tr("Введіть PIN-код"),
+            tr("Щоб підключити «{name}», введіть його PIN-код.", name=name)
+            + "\n\n" + tr(
+                "Код зазвичай указано в інструкції до пристрою. "
+                "Найчастіше це 0000 або 1234."
+            ),
+            tr("PIN-код"), tr("Підключити"), tr("Скасувати"), send, cancel
+        )
+        self.pin_reply = reply
+
+        # Пристрій чекає на код недовго, тож сховане віконце показуємо
+        if not self.isVisible():
+            self.open_at(self.dialog_page)
+            self.dialog_edit.setFocus()
+
+    def close_pin_page(self):
+        """Сполучення закінчилося раніше, ніж ввели код."""
+
+        if self.pin_reply is not None:
+            self._close_dialog(None)
+
+    def replace_connecting_address(self, address, name):
+        """Пристрій сполучено з іншою адресою: оновлюємо його у списку."""
+
+        old = self.connecting[2]
+        new_key, old_key = address_key(address), address_key(old)
+
+        saved, seen = [], set()
+
+        for item in self.saved_device_list():
+
+            if address_key(item["address"]) == old_key:
+                item = {**item, "address": address, "name": name or item["name"]}
+
+            if address_key(item["address"]) not in seen:
+                seen.add(address_key(item["address"]))
+                saved.append(item)
+
+        self.settings.setValue("saved_devices", saved)
+        self.show_paired_device(address)
+
+        # Своя назва, пороги й місце у списку лишаються за пристроєм
+        self.move_device_settings(old, address)
+
+        order = self.device_order()
+
+        if old_key in order and new_key not in order:
+            self.settings.setValue(
+                "device_order",
+                [new_key if key == old_key else key for key in order]
+            )
+
+        self.redraw_last_devices()
+
+    def connect_finished(self, ok, message):
+
+        self.close_pin_page()
+
+        key, name, _address, action = self.connecting
+
+        # Сполучення могло застаріти: пропонуємо створити нове
+        if (
+            not ok and action == "connect" and key in self.card_devices
+            and message in (tr(NOT_CONNECTED_MESSAGE), tr(SELF_CONNECT_MESSAGE))
+            and self.isVisible()
+            and self.stackedWidget.currentWidget() is self.dashboard
+        ):
+            self.set_device_thread(None)
+            self.message.hide()
+            self.ask(
+                tr("Сполучити {name} знову?", name=name),
+                message + "\n\n" + tr(
+                    "Якщо пристроєм давно не користувалися або його скинули, "
+                    "сполучіть його знову. Спершу ввімкніть на ньому режим "
+                    "сполучення. Windows видалить старе сполучення і створить нове."
+                ),
+                tr("Сполучити"), tr("Скасувати"),
+                lambda yes: self.repair_from_card(key) if yes else None
+            )
+            return
+
+        self.card_action_finished(name, ok, message)
+
+    def repair_from_card(self, key):
+
+        device = self.card_devices.get(key)
+
+        if device is None or self.unpair_thread is not None:
+            return
+
+        # Не вдасться сполучити — пристрій лишиться у списку
+        self.save_known_device(
+            device["address"], device.get("name"), device.get("kind")
+        )
+        self.reconnect_from_card(key, "repair")
 
     def confirm_disconnect_device(self, key):
         """«Відключити пристрій» у меню «⋯»."""

@@ -6,7 +6,7 @@
 from urllib.parse import quote
 
 from PySide6.QtCore import QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter, QPalette, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractButton,
     QButtonGroup,
@@ -17,7 +17,6 @@ from qfluentwidgets import (
     FluentIcon,
     LineEdit,
     TransparentToolButton,
-    setCustomStyleSheet,
 )
 from qfluentwidgets.common.font import getFont
 
@@ -29,7 +28,13 @@ from page_devices import (
     page_header,
 )
 from page_settings import CONTROL_INDENT, SettingRow, settings_group
-from widgets import ElidedLabel, KeyboardFocus, PillButton, make_button
+from widgets import (
+    ElidedLabel,
+    KeyboardFocus,
+    PillButton,
+    make_button,
+    style_line_edit,
+)
 
 # Налаштування пристрою в QSettings: devices/<адреса>/<назва поля>
 SETTINGS_GROUP = "devices"
@@ -246,6 +251,21 @@ class DevicePageMixin:
 
     def set_device_setting(self, key, field, value):
         self.settings.setValue(self.device_setting_path(key, field), value)
+
+    def move_device_settings(self, old, new):
+        """Пристрій змінив адресу: переносить налаштування, яких ще немає."""
+
+        source = self.device_setting_path(old) + "/"
+
+        for path in self.settings.allKeys():
+
+            if not path.startswith(source):
+                continue
+
+            target = self.device_setting_path(new, path[len(source):])
+
+            if not self.settings.contains(target):
+                self.settings.setValue(target, self.settings.value(path))
 
     def shown_name(self, key, device, unknown="Невідомий пристрій"):
         """Назва, яку дав користувач, а якщо її немає — справжня."""
@@ -611,27 +631,4 @@ class DevicePageMixin:
         for row in self.device_rows:
             row.set_colors(c)
 
-        border = c.get("button_border", c["border"])
-        qss = f"""
-            LineEdit, LineEdit:hover {{
-                color: {c['text']};
-                background-color: {c['background']};
-                border: 1px solid {border};
-                border-bottom: 1px solid {c['secondary']};
-                border-radius: 5px;
-                padding: 0 10px;
-            }}
-            LineEdit:focus, LineEdit:focus:hover {{
-                background-color: {c['background']};
-                border-bottom: 2px solid {c['accent']};
-            }}
-        """
-        edit = self.device_name_edit
-        setCustomStyleSheet(edit, qss, qss)
-        edit.setCustomFocusedBorderColor(c["accent"], c["accent"])
-
-        palette = edit.palette()
-        palette.setColor(
-            QPalette.ColorRole.PlaceholderText, QColor(c["secondary"])
-        )
-        edit.setPalette(palette)
+        style_line_edit(self.device_name_edit, c)

@@ -498,7 +498,7 @@ class TaskbarPanel(QObject):
             self._set_state(UNAVAILABLE)
 
     def set_devices(self, devices, stale, theme, empty_text):
-        """devices: [{"name", "kind", "battery", "tooltip"}], зліва найнижчий заряд.
+        """devices: [{"name", "kind", "battery", "tooltip"}] зліва направо.
         theme: ключ THEMES (див. panel_theme).
         empty_text: підказка, коли показувати нічого."""
 

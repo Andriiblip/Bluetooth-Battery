@@ -7,6 +7,13 @@ from updates import APP_VERSION, parse_version
 # APP_VERSION в updates.py. Кожен рядок — окремий пункт у списку.
 # Те саме англійською — у CHANGES_EN нижче
 CHANGES = {
+    "1.7.0": (
+        "Пристрої можна переставляти перетягуванням і в малому вікні програми",
+        "Порядок пристроїв, який ви задали вручну, одразу діє на панелі задач, у системному треї та у віджеті",
+        "Кнопка «Підключити» тепер може й сполучити пристрій, якщо він ще не сполучений або давно не підключався",
+        "PIN-код для підключення пристрою можна ввести просто у програмі",
+        "Налаштування більше не злітають після оновлення програми",
+    ),
     "1.6.1": (
         "У вікні програми з'явилася кнопка закриття, яка лишається на місці під час прокручування",
         "Вікно програми більше не закривається, коли з'являється або зникає будь-яке сповіщення",
@@ -59,6 +66,13 @@ CHANGES = {
 # Для тих, хто вибрав англійську. Якщо версії тут немає, вікно запропонує
 # подивитися зміни на GitHub
 CHANGES_EN = {
+    "1.7.0": (
+        "Devices can be rearranged by dragging and dropping, even in the app's small window",
+        "The order of devices that you set manually takes effect immediately in the taskbar, the system tray, and the widget",
+        "The 'Connect' button can now also pair the device if it is not yet paired or has not been connected for a long time",
+        "You can enter the PIN code to connect the device directly in the app",
+        "Settings no longer get reset after updating the app",
+    ),
     "1.6.1": (
         "A close button has appeared in the app window and remains in place when scrolling",
         "The program window no longer closes when a notification appears or disappears",

@@ -707,6 +707,7 @@ class SearchPageMixin:
         # а не lambda: тоді Qt виконує їх у головному потоці
         thread = PairingThread(action, address, device_id)
         thread.pin_shown.connect(self.show_pairing_pin)
+        thread.pin_requested.connect(self.ask_pairing_pin)
         thread.done.connect(self.pair_finished)
 
         start_thread(thread)
@@ -715,7 +716,12 @@ class SearchPageMixin:
         self.pairing_pin = str(pin)
         self.render_search()
 
+    def ask_pairing_pin(self, reply):
+        self.ask_pin(self.pairing_name, reply)
+
     def pair_finished(self, ok, message):
+
+        self.close_pin_page()
 
         name, address = self.pairing_name, self.pairing_address
 

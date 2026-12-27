@@ -12,7 +12,7 @@ from device_icons import detect_device_type, device_pixmap
 from language import tr
 from page_devices import make_scroll_page, page_header
 from tray_popup import BOTTOM_MARGIN, FOOTER_HEIGHT, HEADER_HEIGHT
-from widgets import BatteryRow, ElidedLabel
+from widgets import DeviceRow, ElidedLabel, RowDrag
 
 ROW_HEIGHT = 52
 ROW_GAP = 6
@@ -47,6 +47,9 @@ class OverviewPageMixin:
 
         # Що показано зараз: щоб не перебудовувати однаковий список
         self.overview_state = None
+
+        # Рядок, який саме тягнуть (RowDrag)
+        self.overview_drag = None
 
     def popup_devices(self):
 
@@ -83,10 +86,12 @@ class OverviewPageMixin:
                 "forecast": self.forecast_text(key),
             }
 
-        # Найнижчий заряд угорі, пристрої без даних про заряд — унизу
+        # Порядок такий самий, як на сторінці «Пристрої»
+        place = self.connected_place()
+
         return sorted(
             devices.values(),
-            key=lambda item: (item["battery"] is None, item["battery"] or 0)
+            key=lambda item: place(item["key"], item["battery"], item["name"])
         )
 
     def overview_height(self):
@@ -107,12 +112,19 @@ class OverviewPageMixin:
 
     def render_overview(self):
 
+        # Рядок саме тягнуть: список оновимо, коли його відпустять
+        if self.overview_drag is not None:
+            return
+
         devices = self.popup_devices()
         theme = self.theme_key()
         stale = bool(self.last_error)
 
         off = self.bluetooth_is_off()
-        state = (devices, theme, stale, off, self.devicePixelRatioF())
+        movable = self.manual_order() and len(devices) > 1
+        state = (
+            devices, theme, stale, off, movable, self.devicePixelRatioF()
+        )
 
         if state == self.overview_state:
             return
@@ -125,9 +137,9 @@ class OverviewPageMixin:
             row.deleteLater()
 
         for device in devices:
-            self.overview_list.addWidget(
-                self.make_overview_row(device, theme, stale)
-            )
+            row = self.make_overview_row(device, theme, stale)
+            row.set_movable(movable)
+            self.overview_list.addWidget(row)
 
         # До першого опитування ще невідомо, чи є пристрої
         self.overview_empty.setVisible(
@@ -138,12 +150,42 @@ class OverviewPageMixin:
         if self.stackedWidget.currentWidget() is self.overview:
             self.fit_to_page()
 
+    def start_overview_drag(self, row):
+        self.overview_drag = RowDrag(
+            row, self.overview_list, self.overview_scroll,
+            self.theme_colors()["secondary"]
+        )
+
+    def move_overview_row(self, offset):
+        if self.overview_drag is not None:
+            self.overview_drag.move(offset)
+
+    def finish_overview_drag(self):
+
+        if self.overview_drag is None:
+            return
+
+        drag, self.overview_drag = self.overview_drag, None
+        drag.finish()
+
+        self.save_order([
+            self.overview_list.itemAt(index).widget().device_key
+            for index in range(self.overview_list.count())
+        ])
+
+        # Той самий порядок одразу всюди, і цей список теж
+        self.redraw_last_devices()
+
     def make_overview_row(self, device, theme, stale):
 
         colors = self.theme_colors()
         battery = device["battery"]
 
-        row = BatteryRow(radius=8, strip=3)
+        row = DeviceRow(radius=8, strip=3)
+        row.device_key = device["key"]
+        row.drag_started.connect(lambda: self.start_overview_drag(row))
+        row.drag_moved.connect(self.move_overview_row)
+        row.drag_finished.connect(self.finish_overview_drag)
         row.setFixedHeight(ROW_HEIGHT)
         row.setToolTip(device["name"])
         row.set_state(battery, theme, stale=stale)

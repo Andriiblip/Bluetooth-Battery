@@ -251,14 +251,15 @@ class DesktopWidget(QWidget):
     # Дані
     # -------------------------
 
-    def set_devices(self, devices, stale=False, hidden=False):
+    def set_devices(self, devices, stale=False, hidden=False, ordered=False):
         """devices: список {"name", "kind", "battery", "tooltip"}.
         hidden: чи є підключені пристрої, які користувач сховав із віджета.
 
-        Порядок сталий (за типом і назвою), щоб значки не мінялися місцями.
+        ordered: порядок задав користувач, лишаємо його. Інакше він сталий
+        (за типом і назвою), щоб значки не мінялися місцями від заряду.
         """
 
-        self._devices = sorted(
+        self._devices = list(devices) if ordered else sorted(
             devices,
             key=lambda item: (KIND_ORDER.index(item["kind"]), item["name"].lower())
         )

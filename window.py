@@ -41,7 +41,7 @@ from tray_icon import (
 )
 from tray_popup import TrayWindow, popup_position
 from updates import APP_VERSION, RELEASE_PAGE
-from whats_new import changes_text, mark_seen, was_updated
+from whats_new import SEEN_VERSION_KEY, changes_text, mark_seen, was_updated
 
 from bluetooth_switch import BluetoothSwitchMixin
 from page_device import DevicePageMixin
@@ -56,6 +56,7 @@ from page_overview import OverviewPageMixin
 from page_search import SearchPageMixin
 from paired_devices import PairedDevicesMixin
 from page_settings import DEFAULT_THEME, THEME_KEYS, SettingsPageMixin
+from saved_settings import keep_user_settings
 
 ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
     "BluetoothDeviceMonitor.BluetoothBattery"
@@ -93,10 +94,12 @@ class BluetoothMonitor(
 
         # Перевіряємо до інших записів у налаштування (див. was_updated)
         first_run = not settings.allKeys()
+        seen_version = settings.value(SEEN_VERSION_KEY)
         whats_new_pending = was_updated(settings)
 
         # До super(): він уже створює кнопки з текстом
         load_language(settings, first_run)
+        keep_user_settings(settings, seen_version)
 
         super().__init__()
         self.settings = settings
@@ -504,6 +507,9 @@ class BluetoothMonitor(
     def current_task_page(self):
         """Сторінка дії, яка ще триває; None — нічого не триває."""
 
+        if self.pin_reply is not None:
+            return self.dialog_page
+
         if self.scanning or self.pairing_address is not None:
             return self.scanner_page
 
@@ -624,7 +630,8 @@ class BluetoothMonitor(
 
         self.add_tooltips(devices, stale)
         self.desktop_widget.set_devices(
-            devices, stale, hidden=len(devices) < len(connected)
+            devices, stale, hidden=len(devices) < len(connected),
+            ordered=self.manual_order()
         )
 
     def show_widget_menu(self, position):
