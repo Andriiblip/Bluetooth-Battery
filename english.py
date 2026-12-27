@@ -7,7 +7,9 @@ ENGLISH = {
     "Налаштування": "Settings",
     "Вихід": "Exit",
     "Назад": "Back",
-    "Закрити": "Close",
+    "Закрити віконце": "Close the window",
+    "Програма працюватиме далі": "The app will continue to run",
+    "Закрити повідомлення": "Close notification",
     "Скасувати": "Cancel",
     "Повторити": "Retry",
     "Оновити": "Update",
@@ -108,7 +110,7 @@ ENGLISH = {
     # Додавання пристрою
     "Параметри Bluetooth": "Bluetooth settings",
     "Параметри Bluetooth у Windows": "Bluetooth settings in Windows",
-    "Шукати знову": "Search again",
+    "Шукати": "Search",
     "Шукаємо пристрої поруч": "Searching for nearby devices",
     "Увімкніть на пристрої режим сполучення. Це триває близько 10 секунд.":
         "Turn on pairing mode on the device. This takes about 10 seconds.",
@@ -120,9 +122,9 @@ ENGLISH = {
     "Поруч": "Nearby",
     "Уже підключені": "Already connected",
     "Немає потрібного пристрою? Увімкніть на ньому режим сполучення "
-    "й натисніть «Шукати знову».":
+    "й натисніть «Шукати».":
         "Can't see your device? Turn on its pairing mode "
-        "and click “Search again”.",
+        "and click “Search”.",
     "{name}\nАдреса: {address}\nСигнал: {signal}":
         "{name}\nAddress: {address}\nSignal: {signal}",
     "невідомий": "unknown",

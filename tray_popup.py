@@ -4,11 +4,10 @@
 # TrayWindow — основа для BluetoothMonitor (window.py), який додає сторінки.
 
 import ctypes
-import os
 
 from ctypes import wintypes
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer
+from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
     QCursor,
@@ -38,6 +37,7 @@ from qfluentwidgets.common.font import getFont
 
 from app_theme import battery_fill
 from language import keep_translated, tr
+from notification_windows import notification_under_cursor
 from widgets import ElidedLabel, KeyboardFocus, NoticeMark, make_button
 from windows_version import is_windows_11
 
@@ -54,6 +54,13 @@ BAND_HEIGHT = 40
 # Поля сторінок: разом із рамкою віконця виходить 12
 SIDE_MARGIN = 11
 BOTTOM_MARGIN = 10
+
+# Кнопка закриття стоїть поверх усіх сторінок у правому верхньому куті
+CLOSE_SIZE = 32
+CLOSE_MARGIN = 7
+
+# Скільки місця праворуч лишають для неї шапки сторінок
+CLOSE_SPACE = CLOSE_MARGIN + CLOSE_SIZE + 8
 
 # Відстань від курсора (значка в треї) і від краю екрана
 EDGE_GAP = 10
@@ -72,10 +79,6 @@ VK_LBUTTON = 1
 VK_RBUTTON = 2
 
 user32 = ctypes.WinDLL("user32")
-user32.GetForegroundWindow.restype = wintypes.HWND
-user32.GetWindowThreadProcessId.argtypes = [
-    wintypes.HWND, ctypes.POINTER(wintypes.DWORD)
-]
 user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
 user32.GetAsyncKeyState.restype = ctypes.c_short
 
@@ -121,18 +124,62 @@ def mouse_pressed(*buttons):
     return any(user32.GetAsyncKeyState(button) & 0x8000 for button in buttons)
 
 
-def foreground_is_foreign():
-    """Чи активне зараз вікно іншої програми."""
+def mouse_clicked(*buttons):
+    """Чи натиснута кнопка зараз або була натиснута після минулої перевірки.
 
-    window = user32.GetForegroundWindow()
+    Швидкий дотик до тачпада коротший за WATCH_INTERVAL_MS.
+    """
 
-    if not window:
-        return False
+    # Список, а не генератор: перевірити треба кожну кнопку
+    return any([user32.GetAsyncKeyState(button) & 0x8001 for button in buttons])
 
-    process = wintypes.DWORD()
-    user32.GetWindowThreadProcessId(window, ctypes.byref(process))
 
-    return process.value != os.getpid()
+class CloseButton(KeyboardFocus, QAbstractButton):
+    """Хрестик у кутку віконця. Не червоний: програма працює далі."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self._colors = None
+
+        self.setFixedSize(CLOSE_SIZE, CLOSE_SIZE)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+
+    def set_colors(self, colors):
+        self._colors = colors
+        self.update()
+
+    def paintEvent(self, event):
+
+        colors = self._colors
+
+        if colors is None:
+            return
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        rect = QRectF(self.rect())
+        active = self.isDown() or self.underMouse()
+
+        if active:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(
+                QColor(colors["border" if self.isDown() else "hover"])
+            )
+            painter.drawRoundedRect(rect, 6, 6)
+
+        if self.shows_focus():
+            painter.setPen(QPen(QColor(colors["accent"]), 1.5))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 6, 6)
+
+        color = QColor(colors["text" if active else "secondary"])
+
+        FluentIcon.CLOSE.icon(color=color).paint(
+            painter, self.rect().adjusted(10, 10, -10, -10)
+        )
 
 
 class NavButton(KeyboardFocus, QAbstractButton):
@@ -255,10 +302,9 @@ class TrayWindow(QWidget):
         # Значок чи кут екрана, біля якого стоїть віконце
         self._anchor = None
 
-        # Чи отримало віконце фокус після відкриття
-        self._was_active = False
         self._mouse_down = False
         self._menu_open = False
+        self._over_notification = False
 
         # Віконце закрив клік по значку в треї: сам цей клік
         # не має відкрити його знову
@@ -281,6 +327,7 @@ class TrayWindow(QWidget):
         root.addWidget(self._make_band())
         root.addWidget(self._make_footer())
 
+        self._make_close_button()
         self._make_message()
         self._make_dialog_page()
         self._round_corners()
@@ -359,8 +406,10 @@ class TrayWindow(QWidget):
         close = TransparentToolButton(FluentIcon.CLOSE)
         close.setFixedSize(28, 28)
         close.setCursor(Qt.CursorShape.PointingHandCursor)
-        keep_translated(lambda: close.setToolTip(tr("Закрити")))
-        keep_translated(lambda: close.setAccessibleName(tr("Закрити")))
+        keep_translated(lambda: close.setToolTip(tr("Закрити повідомлення")))
+        keep_translated(
+            lambda: close.setAccessibleName(tr("Закрити повідомлення"))
+        )
         close.clicked.connect(lambda: self._close_band(False))
         row.addWidget(close)
 
@@ -369,6 +418,20 @@ class TrayWindow(QWidget):
         self.band.hide()
 
         return self.band
+
+    def _make_close_button(self):
+
+        self.close_button = CloseButton(self)
+        keep_translated(
+            lambda: self.close_button.setToolTip(tr("Закрити віконце"))
+        )
+        keep_translated(
+            lambda: self.close_button.setAccessibleName(tr("Закрити віконце"))
+        )
+        keep_translated(lambda: self.close_button.setAccessibleDescription(
+            tr("Програма працюватиме далі")
+        ))
+        self.close_button.clicked.connect(self.close_popup)
 
     def _make_message(self):
         """Повідомлення про результат дії: над нижніми кнопками, поверх списку."""
@@ -397,7 +460,11 @@ class TrayWindow(QWidget):
         self.dialog_title = ElidedLabel("")
         self.dialog_title.setFont(getFont(18, QFont.Weight.DemiBold))
         self.dialog_title.setFixedHeight(HEADER_HEIGHT)
-        layout.addWidget(self.dialog_title)
+
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, CLOSE_SPACE - SIDE_MARGIN, 0)
+        title_row.addWidget(self.dialog_title)
+        layout.addLayout(title_row)
 
         self.dialog_text = QLabel()
         self.dialog_text.setTextFormat(Qt.TextFormat.PlainText)
@@ -553,6 +620,13 @@ class TrayWindow(QWidget):
         self.setFixedSize(POPUP_WIDTH, height)
         self.move(popup_position(anchor, self.size(), available))
 
+        # 1 — рамка віконця
+        self.close_button.move(
+            self.width() - 1 - CLOSE_MARGIN - CLOSE_SIZE,
+            1 + (HEADER_HEIGHT - CLOSE_SIZE) // 2
+        )
+        self.close_button.raise_()
+
         if self.message.isVisible():
             self._place_message()
 
@@ -563,8 +637,8 @@ class TrayWindow(QWidget):
         self.switchTo(page)
 
         if not self.isVisible():
-            self._was_active = False
             self._menu_open = False
+            self._over_notification = False
             # Кнопку, якою віконце відкрили, ще можуть тримати
             self._mouse_down = True
             self.show()
@@ -576,8 +650,18 @@ class TrayWindow(QWidget):
         self._watch_timer.start()
 
     # -------------------------
-    # Закриття
+    # Закриття: хрестик, Esc, клік по значку або повз віконце.
+    # Втрата фокуса віконця не закриває: його забирають і сповіщення
     # -------------------------
+
+    def close_popup(self):
+        """Хрестик. Дію, яка триває, не перериває."""
+
+        # Питання лишається без відповіді
+        if self.stackedWidget.currentWidget() is self.dialog_page:
+            self._close_dialog(None)
+
+        self.hide()
 
     def is_busy(self):
         """Триває дія, яку не можна сховати випадковим кліком повз віконце."""
@@ -592,7 +676,7 @@ class TrayWindow(QWidget):
         if self.is_busy() or not self.isVisible():
             return
 
-        if mouse_pressed(VK_LBUTTON) and any(
+        if any(
             rect.contains(QCursor.pos()) for rect in self.tray_icon_rects()
         ):
             self._ignore_icon_click = True
@@ -623,17 +707,18 @@ class TrayWindow(QWidget):
             self._ignore_icon_click = False
 
     def _watch_mouse(self):
-        """Клік поза віконцем. Про нього Windows повідомляє не завжди:
-        якщо віконце відкрилося без фокуса, втрачати йому нічого."""
-
-        if self.isActiveWindow():
-            self._was_active = True
+        """Клік поза віконцем. Windows про нього програмі не повідомляє."""
 
         menu_was_open = self._menu_open
         self._menu_open = QApplication.activePopupWidget() is not None
 
         was_down = self._mouse_down
-        self._mouse_down = mouse_pressed(VK_LBUTTON, VK_RBUTTON)
+        self._mouse_down = mouse_clicked(VK_LBUTTON, VK_RBUTTON)
+
+        # Сповіщення може зникнути від кліку раніше за цю перевірку,
+        # тому враховується й попередня
+        was_over_notification = self._over_notification
+        self._over_notification = notification_under_cursor()
 
         # Такий клік лише закриває меню, а не віконце
         if menu_was_open or self._menu_open:
@@ -642,20 +727,9 @@ class TrayWindow(QWidget):
         if (
             self._mouse_down and not was_down
             and not self.geometry().contains(QCursor.pos())
+            and not (self._over_notification or was_over_notification)
         ):
             self.close_by_click()
-
-    def _on_focus_lost(self):
-        # Фокус могло забрати й наше власне меню
-        if self._was_active and foreground_is_foreign():
-            self.close_by_click()
-
-    def event(self, event):
-
-        if event.type() == QEvent.Type.WindowDeactivate:
-            QTimer.singleShot(0, self._on_focus_lost)
-
-        return super().event(event)
 
     def keyPressEvent(self, event):
 
@@ -696,6 +770,7 @@ class TrayWindow(QWidget):
         for button in (self.devices_nav, self.settings_nav):
             button.set_colors(colors)
 
+        self.close_button.set_colors(colors)
         self.new_version_mark.set_colors(colors["notice"], colors["card"])
 
         self.footer.setStyleSheet(f"""

@@ -7,6 +7,11 @@ from updates import APP_VERSION, parse_version
 # APP_VERSION в updates.py. Кожен рядок — окремий пункт у списку.
 # Те саме англійською — у CHANGES_EN нижче
 CHANGES = {
+    "1.6.1": (
+        "У вікні програми з'явилася кнопка закриття, яка лишається на місці під час прокручування",
+        "Вікно програми більше не закривається, коли з'являється або зникає будь-яке сповіщення",
+        "Після двох швидких кліків по значку велике вікно програми більше не блимає",
+    ),
     "1.6.0": (
         "Заряд пристроїв видно просто на панелі задач (Windows 11)",
         "Bluetooth можна вмикати й вимикати у програмі",
@@ -54,6 +59,11 @@ CHANGES = {
 # Для тих, хто вибрав англійську. Якщо версії тут немає, вікно запропонує
 # подивитися зміни на GitHub
 CHANGES_EN = {
+    "1.6.1": (
+        "A close button has appeared in the app window and remains in place when scrolling",
+        "The program window no longer closes when a notification appears or disappears",
+        "After two quick clicks on the icon, the large app window no longer flickers",
+    ),
     "1.6.0": (
         "Device battery levels are visible right on the taskbar (Windows 11)",
         "You can turn Bluetooth on and off in the app",

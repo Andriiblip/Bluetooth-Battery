@@ -409,7 +409,6 @@ def free_spaces(buttons, tray_start):
 class TaskbarPanel(QObject):
 
     clicked = Signal()
-    double_clicked = Signal()
     # ПКМ: точка на екрані
     menu_requested = Signal(QPoint)
     # Панель з'явилася або стала недоступною
@@ -822,9 +821,10 @@ class TaskbarPanel(QObject):
             self._paint()
 
         elif message == WM_LBUTTONDBLCLK:
-            # Відпускання після подвійного кліку — не ще один клік
+            # Другий швидкий клік. Його відпускання — не ще один клік
             self._skip_release = True
-            self.double_clicked.emit()
+            self._hide_tooltip()
+            self.clicked.emit()
 
         elif message == WM_LBUTTONUP:
             self._hide_tooltip()

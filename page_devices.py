@@ -36,7 +36,12 @@ from device_icons import DEFAULT_KIND, detect_device_type, device_pixmap
 from language import current_language, keep_translated, tr
 from threads import start_thread
 from tray_icon import make_tray_icon, taskbar_is_light
-from tray_popup import BOTTOM_MARGIN, HEADER_HEIGHT, SIDE_MARGIN
+from tray_popup import (
+    BOTTOM_MARGIN,
+    CLOSE_SPACE,
+    HEADER_HEIGHT,
+    SIDE_MARGIN,
+)
 from widgets import (
     BatteryRow,
     DeviceRow,
@@ -177,7 +182,7 @@ def page_header(title_text, subtitle_label=None, buttons=(), back=None):
     header.setFixedHeight(HEADER_HEIGHT)
 
     row = QHBoxLayout(header)
-    row.setContentsMargins(SIDE_MARGIN, 0, SIDE_MARGIN, 0)
+    row.setContentsMargins(SIDE_MARGIN, 0, CLOSE_SPACE, 0)
     row.setSpacing(8)
 
     if back is not None:

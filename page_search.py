@@ -236,7 +236,7 @@ class SearchPageMixin:
         self.windows_bt_button.clicked.connect(open_windows_bluetooth)
 
         self.scan_button = make_button()
-        keep_translated(lambda: self.scan_button.setText(tr("Шукати знову")))
+        keep_translated(lambda: self.scan_button.setText(tr("Шукати")))
         self.scan_button.setFixedHeight(32)
         self.scan_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.scan_button.clicked.connect(self.start_scan)
@@ -474,7 +474,7 @@ class SearchPageMixin:
 
         self.search_list.addWidget(text_label(
             tr("Немає потрібного пристрою? Увімкніть на ньому режим сполучення "
-            "й натисніть «Шукати знову»."),
+            "й натисніть «Шукати»."),
             colors["text"], 12
         ))
 
