@@ -42,3 +42,6 @@ version.json
 *.bat
 # Файл збірки PyInstaller (створюється заново при кожній збірці)
 *.spec
+
+# Локальні налаштування Claude Code
+.claude/
