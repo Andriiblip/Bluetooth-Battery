@@ -14,7 +14,7 @@ from page_devices import make_scroll_page, page_header
 from tray_popup import BOTTOM_MARGIN, FOOTER_HEIGHT, HEADER_HEIGHT
 from widgets import BatteryRow, ElidedLabel
 
-ROW_HEIGHT = 48
+ROW_HEIGHT = 52
 ROW_GAP = 6
 
 # Якщо пристроїв більше, список прокручується
@@ -29,13 +29,16 @@ class OverviewPageMixin:
         self.overview_status.setFont(getFont(12))
 
         header = page_header(
-            None, self.overview_status, (self.make_refresh_button(),)
+            None, self.overview_status, (self.make_refresh_button(),),
+            back=self.make_bluetooth_head()
         )
         self.overview_scroll, layout = make_scroll_page(self.overview, header)
         layout.setSpacing(ROW_GAP)
 
         self.overview_empty = self.make_empty_row()
         layout.addWidget(self.overview_empty)
+        self.overview_off_card = self.make_bluetooth_off_card()
+        layout.addWidget(self.overview_off_card)
 
         self.overview_list = QVBoxLayout()
         self.overview_list.setSpacing(ROW_GAP)
@@ -64,15 +67,20 @@ class OverviewPageMixin:
             if not key or key in devices:
                 continue
 
-            name = device.get("name") or tr("Невідомий пристрій")
             battery = device.get("battery")
 
-            kind, _ = detect_device_type(name, device.get("kind"))
+            # Тип визначаємо за справжньою назвою, а не за тією, що дав користувач
+            kind, type_name = detect_device_type(
+                device.get("name") or "", device.get("kind")
+            )
 
             devices[key] = {
-                "name": name,
+                "key": key,
+                "name": self.shown_name(key, device),
                 "kind": kind,
+                "type": type_name,
                 "battery": int(battery) if battery is not None else None,
+                "forecast": self.forecast_text(key),
             }
 
         # Найнижчий заряд угорі, пристрої без даних про заряд — унизу
@@ -89,7 +97,10 @@ class OverviewPageMixin:
         if rows:
             content = rows * (ROW_HEIGHT + ROW_GAP) - ROW_GAP
         else:
-            content = self.overview_empty.height()
+            content = (
+                self.overview_off_card if self.bluetooth_is_off()
+                else self.overview_empty
+            ).height()
 
         # 2 — рамка віконця
         return HEADER_HEIGHT + content + BOTTOM_MARGIN + FOOTER_HEIGHT + 2
@@ -100,7 +111,8 @@ class OverviewPageMixin:
         theme = self.theme_key()
         stale = bool(self.last_error)
 
-        state = (devices, theme, stale, self.devicePixelRatioF())
+        off = self.bluetooth_is_off()
+        state = (devices, theme, stale, off, self.devicePixelRatioF())
 
         if state == self.overview_state:
             return
@@ -119,8 +131,9 @@ class OverviewPageMixin:
 
         # До першого опитування ще невідомо, чи є пристрої
         self.overview_empty.setVisible(
-            not devices and self.last_devices is not None
+            not devices and self.last_devices is not None and not off
         )
+        self.overview_off_card.setVisible(not devices and off)
 
         if self.stackedWidget.currentWidget() is self.overview:
             self.fit_to_page()
@@ -136,7 +149,8 @@ class OverviewPageMixin:
         row.set_state(battery, theme, stale=stale)
 
         layout = QHBoxLayout(row)
-        layout.setContentsMargins(12, 0, 14, 0)
+        # Знизу смужка заряду
+        layout.setContentsMargins(12, 0, 14, 3)
         layout.setSpacing(12)
 
         icon = QLabel()
@@ -148,7 +162,20 @@ class OverviewPageMixin:
 
         name = ElidedLabel(device["name"], colors["text"])
         name.setFont(getFont(14))
-        layout.addWidget(name, 1)
+
+        # Під назвою прогноз часу роботи, а поки його немає — тип пристрою
+        hint = ElidedLabel(
+            device["forecast"] or device["type"], colors["secondary"]
+        )
+        hint.setFont(getFont(12))
+
+        text = QVBoxLayout()
+        text.setSpacing(0)
+        text.addStretch()
+        text.addWidget(name)
+        text.addWidget(hint)
+        text.addStretch()
+        layout.addLayout(text, 1)
 
         if battery is None:
             level = QLabel(tr("Немає даних"))

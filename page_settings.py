@@ -4,7 +4,7 @@
 # SettingsPageMixin підмішується в BluetoothMonitor (window.py).
 
 
-from PySide6.QtCore import QRectF, Qt, QUrl
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QUrl
 from PySide6.QtGui import (
     QColor,
     QDesktopServices,
@@ -44,6 +44,8 @@ from page_devices import (
     section_label,
     style_notice_button,
 )
+from taskbar_panel import UNAVAILABLE, cell_width, draw_border, draw_device
+from tray_icon import make_tray_icon
 from update_install import UpdateError, can_install, start_install
 from updates import (
     APP_VERSION,
@@ -83,6 +85,15 @@ SETTING_ROW_HEIGHT = 60
 CONTROL_INDENT = 32
 
 UPDATE_HINT = "Нові версії виходять на GitHub"
+
+
+# Зразки «Показувати заряд»: шматочок панелі задач із вигаданими пристроями
+PLACE_SWATCH_SIZE = (150, 72)
+PLACE_SAMPLE = (
+    {"kind": "headphones", "battery": 15},
+    {"kind": "mouse", "battery": 80},
+)
+SAMPLE_TIME = "12:30"
 
 
 class Swatch(KeyboardFocus, QAbstractButton):
@@ -129,7 +140,7 @@ class Swatch(KeyboardFocus, QAbstractButton):
         painter.setPen(QColor(text))
         painter.setFont(getFont(12, QFont.Weight.DemiBold))
         painter.drawText(
-            QRectF(9, 7, 66, 18),
+            QRectF(9, 7, self.width() - 30, 18),
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
             self.text()
         )
@@ -141,10 +152,11 @@ class Swatch(KeyboardFocus, QAbstractButton):
             painter.setPen(pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
 
+            right = self.width() - 10
             mark = QPainterPath()
-            mark.moveTo(77, 16)
-            mark.lineTo(80, 19)
-            mark.lineTo(86, 12.5)
+            mark.moveTo(right - 9, 16)
+            mark.lineTo(right - 6, 19)
+            mark.lineTo(right, 12.5)
             painter.drawPath(mark)
 
 
@@ -235,6 +247,88 @@ class SizeSwatch(Swatch):
             # Кути Qt рахує в 1/16 градуса
             painter.drawArc(
                 circle, ARC_START * 16, -round(ARC_SPAN * 16 * percent / 100)
+            )
+
+
+class PlaceSwatch(Swatch):
+    """Де показувати заряд: зменшена панель задач із панеллю або значками."""
+
+    def __init__(self, on_taskbar, parent=None):
+        super().__init__(parent)
+
+        self.setFixedSize(*PLACE_SWATCH_SIZE)
+        self._on_taskbar = on_taskbar
+        self._colors = THEMES["dark"]
+        self._sample = "dark"
+        keep_translated(lambda: self.setText(
+            tr("На панелі задач") if on_taskbar else tr("У треї")
+        ))
+        keep_translated(lambda: self.setAccessibleName(
+            tr("Показувати заряд: {place}", place=self.text().lower())
+        ))
+
+    def set_theme(self, theme):
+        self._sample = "copper" if theme == "copper" else "dark"
+        self._colors = THEMES[theme]
+        self.set_colors(self._colors)
+
+    def paintEvent(self, event):
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        enabled = self.isEnabled()
+        self.draw_frame(
+            painter,
+            self._colors["background" if enabled else "card"],
+            self._colors["text" if enabled else "secondary"]
+        )
+
+        if not enabled:
+            painter.setOpacity(0.5)
+
+        bar = QRectF(9, 31, self.width() - 18, 31)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#202020"))
+        painter.drawRoundedRect(bar, 4, 4)
+
+        # Годинник праворуч
+        painter.setPen(QColor("#FFFFFF"))
+        painter.setFont(getFont(10))
+        painter.drawText(
+            bar.adjusted(0, 0, -6, 0),
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+            SAMPLE_TIME
+        )
+
+        right = bar.right() - 40
+
+        if self._on_taskbar:
+            scale = 0.8
+            width = cell_width(PLACE_SAMPLE, scale)
+            # Рамка впритул до годинника: інакше не вміститься
+            x = right - 2 * width - 6
+
+            draw_border(
+                painter,
+                QRectF(x - 5, bar.top() + 2, 2 * width + 15, bar.height() - 4),
+                self._sample, scale=0.6
+            )
+
+            for device in PLACE_SAMPLE:
+                draw_device(
+                    painter, x, bar.center().y(), width, device, self._sample,
+                    scale=scale
+                )
+                x += width + 5
+            return
+
+        # Справжні значки трею, у справжньому розмірі
+        for index, device in enumerate(PLACE_SAMPLE):
+            icon = make_tray_icon(device["battery"], False, False, device["kind"])
+            painter.drawPixmap(
+                QPointF(right - 40 + index * 22, bar.center().y() - 8),
+                icon.pixmap(QSize(16, 16), self.devicePixelRatioF())
             )
 
 
@@ -398,8 +492,10 @@ class SettingsPageMixin:
         theme_row = self.make_theme_row()
         language_row = self.make_language_row()
         order_row = self.make_order_row()
+        place_row = self.make_charge_place_row()
         widget_row = self.make_widget_row()
         size_row = self.make_widget_size_row()
+        history_row = self.make_history_row()
         update_row = self.make_update_row()
         startup_row = self.make_startup_row()
 
@@ -408,7 +504,13 @@ class SettingsPageMixin:
             lambda: tr("Оформлення"), [theme_row, language_row, order_row]
         ))
         layout.addLayout(settings_group(
+            lambda: tr("Біля годинника"), [place_row]
+        ))
+        layout.addLayout(settings_group(
             lambda: tr("Віджет"), [widget_row, size_row]
+        ))
+        layout.addLayout(settings_group(
+            lambda: tr("Історія заряду"), [history_row]
         ))
 
         # Окремим віджетом, бо група змінює місце (див. arrange_settings_page)
@@ -423,8 +525,8 @@ class SettingsPageMixin:
 
         # Рядки, яким задаємо кольори теми
         self.setting_rows = [
-            notify_row, theme_row, language_row, order_row, widget_row,
-            size_row, update_row, startup_row,
+            notify_row, theme_row, language_row, order_row, place_row,
+            widget_row, size_row, history_row, update_row, startup_row,
         ]
 
         layout.addStretch()
@@ -444,6 +546,25 @@ class SettingsPageMixin:
 
         if self.new_version:
             self.settings_scroll.verticalScrollBar().setValue(0)
+
+    def make_history_row(self):
+
+        row = SettingRow(
+            FluentIcon.HISTORY, lambda: tr("Графіки пристроїв"),
+            lambda: tr("Зберігаються лише на цьому комп'ютері")
+        )
+
+        button = make_button()
+        keep_translated(lambda: button.setText(tr("Очистити")))
+        keep_translated(
+            lambda: button.setAccessibleName(tr("Очистити історію заряду"))
+        )
+        button.setFixedHeight(32)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.clicked.connect(self.confirm_clear_history)
+        row.row.addWidget(button)
+
+        return row
 
     def make_notify_row(self):
         """Пороги сповіщень про низький заряд: чотири кнопки-перемикачі."""
@@ -783,6 +904,55 @@ class SettingsPageMixin:
 
         return switch
 
+    def make_charge_place_row(self):
+        """Де показувати заряд: на панелі задач або значками в треї."""
+
+        self.place_row = SettingRow(
+            FluentIcon.VIEW, lambda: tr("Показувати заряд"),
+            self.charge_place_hint, height=138, stacked=True
+        )
+
+        group = QButtonGroup(self)
+
+        # Чи на панелі задач -> зразок
+        self.place_swatches = {}
+
+        for on_taskbar in (True, False):
+            swatch = PlaceSwatch(on_taskbar)
+            swatch.setChecked(on_taskbar == self.charge_on_taskbar())
+            swatch.setEnabled(not on_taskbar or self.taskbar_panel.supported())
+            swatch.clicked.connect(
+                lambda _=False, on_taskbar=on_taskbar:
+                    self.choose_charge_place(on_taskbar)
+            )
+            group.addButton(swatch)
+            self.place_swatches[on_taskbar] = swatch
+            self.place_row.under.addWidget(swatch)
+
+        self.place_row.under.addStretch()
+
+        return self.place_row
+
+    def choose_charge_place(self, on_taskbar):
+        self.set_charge_place(on_taskbar)
+        self.show_charge_place_hint()
+
+    def show_charge_place_hint(self):
+        self.place_row.hint_label.setText(self.charge_place_hint())
+
+    def charge_place_hint(self):
+
+        if not self.taskbar_panel.supported():
+            return tr("Панель задач: лише у Windows 11")
+
+        if not self.charge_on_taskbar():
+            return tr("Окремий значок для кожного пристрою")
+
+        if self.taskbar_panel.state == UNAVAILABLE:
+            return tr("Зараз не вміщується, тому заряд у треї")
+
+        return tr("Пристрої поруч із треєм")
+
     def make_widget_row(self):
 
         row = SettingRow(
@@ -915,8 +1085,9 @@ class SettingsPageMixin:
         for swatch in self.theme_swatches.values():
             swatch.set_colors(c)
 
-        for swatch in self.size_swatches.values():
-            swatch.set_theme(self.theme_key())
+        for swatches in (self.size_swatches, self.place_swatches):
+            for swatch in swatches.values():
+                swatch.set_theme(self.theme_key())
 
         self.size_slider.set_colors(c)
         self.widget_switch.set_colors(c)

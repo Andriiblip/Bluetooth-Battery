@@ -30,7 +30,7 @@ from qfluentwidgets import (
 from qfluentwidgets.common.font import getFont
 from winotify import Notification, audio
 
-from app_theme import CRITICAL_LEVEL, THEMES
+from app_theme import CHARGE_NOW_LEVEL, THEMES
 from bt_pairing import PairingThread, is_bluetooth_address
 from device_icons import DEFAULT_KIND, detect_device_type, device_pixmap
 from language import current_language, keep_translated, tr
@@ -67,6 +67,13 @@ REFRESH_SPIN_MS = 600
 # Повторне сповіщення про поріг можливе, лише коли заряд піднявся вище за нього
 # на стільки відсотків: інакше коливання 50–51% давало б сповіщення щоразу
 NOTIFY_RESET_MARGIN = 3
+
+# Усі пороги, з яких можна вибрати для окремого пристрою
+NOTIFY_LEVELS = tuple(range(100, 0, -5))
+
+# Про вищі пороги не нагадуємо після кожного запуску програми: лише коли
+# заряд перетнув їх на наших очах
+QUIET_START_LEVEL = 50
 
 # Висота рядка пристрою (пікселі): не залежить від розміру вікна
 DEVICE_ROW_HEIGHT = 64
@@ -328,8 +335,9 @@ class DevicesPageMixin:
 
         if connected:
 
-            # Під назвою тип пристрою, а за критичного заряду «Зарядіть»
-            widgets["hint"] = QLabel()
+            # Під назвою тип пристрою, а за низького заряду «Зарядіть»,
+            # і прогноз часу роботи
+            widgets["hint"] = ElidedLabel()
 
             text = QVBoxLayout()
             text.setSpacing(1)
@@ -356,7 +364,7 @@ class DevicesPageMixin:
             widgets["connect"] = connect
             row.addWidget(connect)
 
-        # Меню дій з пристроєм: «Забути пристрій», «Прибрати зі списку»
+        # Меню дій з пристроєм (див. show_card_menu)
         more_button = TransparentToolButton(FluentIcon.MORE)
         more_button.setFixedSize(32, 32)
         more_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -389,8 +397,11 @@ class DevicesPageMixin:
         )
 
         layout.addWidget(self.make_error_band())
+        layout.addWidget(self.make_bluetooth_row())
         self.empty_row = self.make_empty_row()
         layout.addWidget(self.empty_row)
+        self.dashboard_off_card = self.make_bluetooth_off_card()
+        layout.addWidget(self.dashboard_off_card)
 
         # Контейнер рядків займає рівно стільки місця, скільки самі рядки:
         # вільне місце вікна лишається внизу сторінки, а не між блоками
@@ -628,6 +639,9 @@ class DevicesPageMixin:
         ):
             return
 
+        self.read_bluetooth_state()
+        self.read_paired_devices()
+
         # Далі опитування йде непомітно: напис не блимає кожні 30 секунд
         if not self.last_update_time and not self.last_error:
             self.windows_status.setText(tr("Оновлення пристроїв…"))
@@ -658,7 +672,7 @@ class DevicesPageMixin:
     def update_device_tray_icons(self, devices, light_taskbar, stale):
         """Значки пристроїв у треї: зліва найнижчий заряд.
 
-        devices: ключ -> (назва, тип, заряд).
+        devices: ключ -> (назва, тип, заряд, прогноз).
 
         Пересувати значки Windows програмам не дозволяє. Тому вони стоять
         на місці, а пристрої між ними розподіляємо за зарядом.
@@ -692,11 +706,11 @@ class DevicesPageMixin:
 
         for key, tray in self.device_tray_icons.items():
 
-            name, kind, battery = devices[key]
+            name, kind, battery, forecast = devices[key]
 
             # Значок перемальовуємо лише коли на його місці щось змінилося:
             # пристрій, заряд, тема панелі задач або дані застаріли
-            state = (key, name, kind, battery, light_taskbar, stale)
+            state = (key, name, kind, battery, forecast, light_taskbar, stale)
 
             if self.tray_state.get(tray) == state:
                 continue
@@ -705,7 +719,9 @@ class DevicesPageMixin:
 
             # Одразу в кількох розмірах: Windows візьме потрібний під свій DPI
             tray.setIcon(make_tray_icon(battery, light_taskbar, stale, kind))
-            tray.setToolTip(self.device_tray_tooltip(name, battery, stale))
+            tray.setToolTip(
+                self.device_tray_tooltip(name, battery, stale, forecast)
+            )
             tray.show()
 
         # Де Windows поставила новий значок, видно лише трохи згодом
@@ -726,7 +742,7 @@ class DevicesPageMixin:
             trays, key=lambda tray: (places[tray].y(), places[tray].x())
         )
 
-    def device_tray_tooltip(self, name, battery, stale):
+    def device_tray_tooltip(self, name, battery, stale, forecast=""):
         """Підказка значка пристрою. Windows показує до 127 символів."""
 
         if len(name) > TRAY_NAME_LENGTH:
@@ -737,7 +753,18 @@ class DevicesPageMixin:
         if stale:
             return tr("{text}\nДані за {time}", text=text, time=self.last_update_time)
 
-        return tr("{text}. Зарядіть", text=text) if battery < CRITICAL_LEVEL else text
+        if forecast:
+            text += f", {forecast}"
+
+        if battery <= CHARGE_NOW_LEVEL:
+            return tr("{text}. Зарядіть", text=text)
+
+        return text
+
+    def forecast_text(self, key):
+        """Прогноз часу роботи або порожній рядок: ще невідомо чи дані старі."""
+
+        return "" if self.last_error else self.forecasts.text(address_key(key))
 
     def remove_device_card(self, key):
 
@@ -800,7 +827,7 @@ class DevicesPageMixin:
                 0 if self.card_connected[key] and not manual else place,
                 battery is None,
                 battery or 0,
-                str(device.get("name") or "").lower(),
+                self.shown_name(key, device).lower(),
             )
 
         for layout, connected in (
@@ -927,15 +954,20 @@ class DevicesPageMixin:
         count = len(self.card_connected) - connected
 
         self.cards_container.setVisible(connected > 0)
-        self.empty_row.setVisible(connected == 0)
+
+        # Коли Bluetooth вимкнено, шукати й підключати пристрої не можна.
+        # Пристрої на донглах працюють і далі, тож лишаються у списку
+        off = self.bluetooth_is_off()
+        self.empty_row.setVisible(connected == 0 and not off)
+        self.dashboard_off_card.setVisible(connected == 0 and off)
 
         # У порожньому рядку є своя така сама кнопка
-        self.add_device_button.setVisible(connected > 0)
+        self.add_device_button.setVisible(connected > 0 and not off)
 
         self.disconnected_toggle.setText(tr("Не підключені ({count})", count=count))
-        self.disconnected_toggle.setVisible(count > 0)
+        self.disconnected_toggle.setVisible(count > 0 and not off)
         self.disconnected_container.setVisible(
-            count > 0 and self.disconnected_expanded
+            count > 0 and not off and self.disconnected_expanded
         )
 
     def toggle_disconnected(self):
@@ -955,6 +987,7 @@ class DevicesPageMixin:
         self.mark_updated()
         self.last_error = ""
         self.show_update_status()
+        self.update_forecasts(devices)
 
         # Якщо одразу після старту підключених пристроїв ще не видно,
         # пробуємо ще раз швидше, а не чекаємо повний інтервал опитування
@@ -968,6 +1001,24 @@ class DevicesPageMixin:
             QTimer.singleShot(delay, self.refresh_windows_devices)
 
         self.display_windows_devices(devices)
+
+    def update_forecasts(self, devices):
+
+        levels = {}
+        charging = {}
+
+        for device in devices:
+
+            key = device.get("address") or device.get("id") or device.get("name")
+            battery = device.get("battery")
+
+            if key and battery is not None and device.get("status") == "Connected":
+                levels[address_key(key)] = int(battery)
+
+                if device.get("charging") is not None:
+                    charging[address_key(key)] = device["charging"]
+
+        self.forecasts.update(levels, charging)
 
     def display_windows_devices(self, devices):
 
@@ -998,15 +1049,19 @@ class DevicesPageMixin:
             if key:
                 found_devices[key] = device
 
-        # Пристрої, додані кнопкою «Додати» на сторінці «Додати пристрій».
+        # Пристрої, додані кнопкою «Додати» на сторінці «Додати пристрій»,
+        # і решта сполучених із Windows.
         # Підключені вже є в списку від Windows; решту показуємо
         # як не підключені, щоб вони не зникали зі сторінки
         connected = {
             address_key(key): device for key, device in found_devices.items()
         }
         self.remember_kinds(connected)
+        self.note_connected_devices(connected)
 
-        for saved in self.saved_device_list():
+        for saved in (
+            self.saved_device_list() + self.extra_paired_devices(connected)
+        ):
 
             address = saved["address"]
 
@@ -1038,7 +1093,7 @@ class DevicesPageMixin:
         # Створюємо або оновлюємо картки
         for key, device in found_devices.items():
 
-            name = device.get("name") or tr("Невідомий пристрій")
+            name = self.shown_name(key, device)
 
             connected = device.get("status") == "Connected"
 
@@ -1076,13 +1131,16 @@ class DevicesPageMixin:
                 self.check_battery_notifications(battery, name, key)
 
             # Нічого не змінилося: віджети не чіпаємо
+            # (тип визначаємо за справжньою назвою, а не за своєю)
             device_kind, device_type = detect_device_type(
-                name, device.get("kind")
+                device.get("name") or name, device.get("kind")
             )
+
+            forecast = self.forecast_text(key) if connected else ""
 
             state = (
                 name, device_kind, connected, address, connection_type,
-                battery, theme_key, stale, self.devicePixelRatioF(),
+                battery, forecast, theme_key, stale, self.devicePixelRatioF(),
             )
 
             if self.card_state.get(key) == state:
@@ -1100,7 +1158,16 @@ class DevicesPageMixin:
             )
 
             # Повна назва, з'єднання й адреса — у підказці при наведенні
-            card.setToolTip(f"{name}\n{connection_type} • {address}")
+            tooltip = f"{name}\n{connection_type} • {address}"
+
+            # Чому прогнозу немає
+            if (
+                connected and battery is not None and battery < 100
+                and not forecast and not stale
+            ):
+                tooltip += "\n" + tr("Прогноз з'явиться, коли заряд знизиться")
+
+            card.setToolTip(tooltip)
 
             card.set_state(battery, theme_key, stale=stale)
 
@@ -1109,16 +1176,14 @@ class DevicesPageMixin:
                 continue
 
             # Низький заряд видно не лише за кольором
-            if battery is not None and battery < CRITICAL_LEVEL:
-                widgets["hint"].setText(tr("Зарядіть"))
-                widgets["hint"].setStyleSheet(
-                    f"color: {tc['text']}; font-size: 12px; font-weight: 600;"
-                )
-            else:
-                widgets["hint"].setText(device_type)
-                widgets["hint"].setStyleSheet(
-                    f"color: {tc['secondary']}; font-size: 12px;"
-                )
+            low = battery is not None and battery <= CHARGE_NOW_LEVEL
+            hint = tr("Зарядіть") if low else device_type
+
+            widgets["hint"].setText(f"{hint} · {forecast}" if forecast else hint)
+            widgets["hint"].setFont(
+                getFont(12, QFont.Weight.DemiBold) if low else getFont(12)
+            )
+            widgets["hint"].set_color(tc["text" if low else "secondary"])
 
             if battery is None:
                 widgets["battery_label"].setText(tr("Немає даних"))
@@ -1136,7 +1201,7 @@ class DevicesPageMixin:
         # Оновлюємо окремі значки трею для підключених пристроїв
         self.update_sections()
 
-        # Ключ -> (назва, тип, заряд) для значків трею
+        # Ключ -> (назва, тип, заряд, прогноз) для значків трею
         tray_devices = {}
 
         # Цифри в треї мають бути видні на панелі задач Windows,
@@ -1148,22 +1213,36 @@ class DevicesPageMixin:
             battery = device.get("battery")
 
             if (
-                device.get("status") != "Connected"
+                not self.uses_tray_icons()
+                or device.get("status") != "Connected"
                 or battery is None
+                or not self.shown_in_tray(key)
             ):
                 continue
 
-            name = device.get("name") or tr("Bluetooth-пристрій")
-            kind, _label = detect_device_type(name, device.get("kind"))
-            tray_devices[key] = (name, kind, int(battery))
+            name = self.shown_name(key, device, "Bluetooth-пристрій")
+            kind, _label = detect_device_type(
+                device.get("name") or name, device.get("kind")
+            )
+            tray_devices[key] = (
+                name, kind, int(battery), self.forecast_text(key)
+            )
 
         self.update_device_tray_icons(tray_devices, light_taskbar, stale)
 
         # Немає жодного значка пристрою: показуємо значок програми
         self.update_app_tray(light_taskbar)
+        self.update_taskbar_panel(light_taskbar)
 
         self.render_overview()
         self.update_desktop_widget()
+
+        # Заряд міг з'явитися або зникнути, поки пристрій налаштовують
+        if self.stackedWidget.currentWidget() is self.device_page:
+            self.show_device_state()
+
+        if self.stackedWidget.currentWidget() is self.history_page:
+            self.show_history()
 
     def remember_kinds(self, connected):
         """Зберігає тип доданих пристроїв, щоб знати його й після відключення."""
@@ -1200,6 +1279,22 @@ class DevicesPageMixin:
             if isinstance(device, dict) and device.get("address")
         ]
 
+    def save_known_device(self, address, name, kind):
+        """Додає пристрій до списку програми, якщо його там ще немає."""
+
+        self.show_paired_device(address)
+        saved = self.saved_device_list()
+
+        if address_key(address) in {address_key(item["address"]) for item in saved}:
+            return
+
+        # «Без назви» не зберігаємо: напис залежить від мови програми
+        self.settings.setValue("saved_devices", saved + [{
+            "name": name or "",
+            "address": address,
+            "kind": kind,
+        }])
+
     def show_card_menu(self, key):
         """Меню кнопки «⋯» на картці пристрою."""
 
@@ -1209,7 +1304,7 @@ class DevicesPageMixin:
         if device is None or widgets is None:
             return
 
-        name = device.get("name") or tr("Пристрій")
+        name = self.shown_name(key, device, "Пристрій")
         address = str(device.get("address") or "")
         saved = address_key(address) in {
             address_key(item["address"]) for item in self.saved_device_list()
@@ -1217,6 +1312,26 @@ class DevicesPageMixin:
 
         menu = RoundMenu(parent=self)
         self.style_menu(menu)
+
+        customize = Action(FluentIcon.SETTING, tr("Налаштувати пристрій"))
+        customize.triggered.connect(lambda _=False: self.open_device_page(key))
+        menu.addAction(customize)
+
+        if self.has_history(key):
+            history = Action(FluentIcon.HISTORY, tr("Історія заряду"))
+            history.triggered.connect(lambda _=False: self.open_history_page(key))
+            menu.addAction(history)
+
+        menu.addSeparator()
+
+        # Пристрої на донглі живуть не в Bluetooth: відключити їх нема як
+        if device.get("status") == "Connected" and is_bluetooth_address(address):
+            disconnect = Action(FluentIcon.POWER_BUTTON, tr("Відключити пристрій"))
+            disconnect.setEnabled(self.unpair_thread is None)
+            disconnect.triggered.connect(
+                lambda _=False: self.confirm_disconnect_device(key)
+            )
+            menu.addAction(disconnect)
 
         forget = Action(FluentIcon.DELETE, tr("Забути пристрій"))
         forget.setEnabled(
@@ -1228,7 +1343,9 @@ class DevicesPageMixin:
         )
         menu.addAction(forget)
 
-        if saved:
+        if saved or (
+            device.get("status") != "Connected" and self.is_extra_paired(address)
+        ):
             remove = Action(FluentIcon.REMOVE, tr("Прибрати зі списку"))
             remove.triggered.connect(
                 lambda _=False: self.remove_saved_device(address, name)
@@ -1276,7 +1393,7 @@ class DevicesPageMixin:
         if device is None or self.unpair_thread is not None:
             return
 
-        name = device.get("name") or tr("Пристрій")
+        name = self.shown_name(key, device, "Пристрій")
         address = str(device.get("address") or "")
 
         thread = PairingThread("reconnect", address)
@@ -1291,6 +1408,66 @@ class DevicesPageMixin:
         self.show_message(
             tr("{name}: підключення…", name=name), duration=ACTION_MESSAGE_MS
         )
+
+    def confirm_disconnect_device(self, key):
+        """«Відключити пристрій» у меню «⋯»."""
+
+        device = self.card_devices.get(key)
+
+        if device is None:
+            return
+
+        name = self.shown_name(key, device, "Пристрій")
+        kind, _label = detect_device_type(
+            device.get("name") or name, device.get("kind")
+        )
+
+        # Без миші чи клавіатури можна лишитися випадково, тому перепитуємо
+        if kind not in ("mouse", "keyboard"):
+            self.disconnect_device(key)
+            return
+
+        self.ask(
+            tr("Відключити {name}?", name=name),
+            tr("Цей пристрій не працюватиме, доки не підключиться знову. "
+            "Щоб повернути його, скористайтеся ним або натисніть «Підключити»."),
+            tr("Відключити"), tr("Скасувати"),
+            lambda yes: self.disconnect_device(key) if yes else None
+        )
+
+    def disconnect_device(self, key):
+
+        device = self.card_devices.get(key)
+
+        # Поки думали над відповіддю, могла початися інша дія
+        if device is None or self.unpair_thread is not None:
+            return
+
+        name = self.shown_name(key, device, "Пристрій")
+
+        thread = PairingThread("disconnect", str(device.get("address") or ""))
+        thread.done.connect(
+            lambda ok, message, n=name, d=dict(device):
+                self.disconnect_finished(n, d, ok, message)
+        )
+
+        self.set_device_thread(thread)
+        start_thread(thread)
+
+        self.show_message(
+            tr("{name}: відключення…", name=name), duration=ACTION_MESSAGE_MS
+        )
+
+    def disconnect_finished(self, name, device, ok, message):
+
+        # Без цього пристрій зник би зі списку разом із кнопкою «Підключити»
+        if ok:
+            self.save_known_device(
+                device["address"], device.get("name"), device.get("kind")
+            )
+            self.render_search()
+
+        self.card_action_finished(name, ok, message)
 
     def card_action_finished(self, name, ok, message):
 
@@ -1342,6 +1519,7 @@ class DevicesPageMixin:
         self.set_device_thread(None)
 
         if ok:
+            self.forget_paired_device(address)
             self.remove_saved_device(address, name, quiet=True)
 
         self.show_result(name, message, ok)
@@ -1359,6 +1537,11 @@ class DevicesPageMixin:
         if len(kept) != len(saved):
             self.settings.setValue("saved_devices", kept)
 
+        # Сполучений пристрій інакше одразу повернувся б до списку
+        if self.is_extra_paired(address):
+            self.hide_paired_device(address)
+
+        self.forecasts.forget(key)
         self.redraw_last_devices()
 
         # У результатах пошуку пристрій знову можна додати
@@ -1425,26 +1608,24 @@ class DevicesPageMixin:
     def check_battery_notifications(self, battery, device_name, device_key):
 
         battery_level = int(battery)
+        levels = self.notify_levels(device_key)
 
-        # Від вищого порогу до нижчого: (поріг, перемикач, заголовок)
-        thresholds = [
-            (50, self.notify_buttons[50], tr("Заряд знижується")),
-            (20, self.notify_buttons[20], tr("Низький заряд")),
-            (10, self.notify_buttons[10], tr("Критичний заряд")),
-            (5, self.notify_buttons[5], tr("Майже розряджено")),
-        ]
+        # Перші дані про пристрій після запуску програми
+        first_reading = device_key not in self.checked_devices
+        self.checked_devices.add(device_key)
 
-        # Пороги, які заряд щойно перетнув і про які ще не повідомляли
-        crossed = []
+        # Чи перетнув заряд щойно поріг, про який треба повідомити
+        crossed = False
 
-        for threshold, checkbox, title in thresholds:
+        for level in NOTIFY_LEVELS:
 
             # За адресою, а не назвою: назви двох пристроїв можуть збігатися
-            notification_key = (device_key, threshold)
+            notification_key = (device_key, level)
 
-            if battery_level > threshold:
+            # Повний заряд ще не нижчий за поріг 100%
+            if battery_level > level or battery_level == 100:
                 # Заряд знову вищий за поріг (зарядили): можна повідомити ще раз
-                if battery_level > threshold + NOTIFY_RESET_MARGIN:
+                if battery_level > level + NOTIFY_RESET_MARGIN or battery_level == 100:
                     self.notified_thresholds.discard(notification_key)
                 continue
 
@@ -1455,18 +1636,27 @@ class DevicesPageMixin:
             # не отримати застаріле сповіщення
             self.notified_thresholds.add(notification_key)
 
-            if checkbox.isChecked():
-                crossed.append((threshold, title))
+            if first_reading and level > QUIET_START_LEVEL:
+                continue
 
+            crossed = crossed or level in levels
+
+        # Одне сповіщення, навіть якщо перетнуто кілька порогів
         if not crossed:
             return
 
-        # Одне сповіщення про найнижчий перетнутий поріг, з фактичним зарядом.
-        # Наприклад, якщо програма стартувала при 15%, буде лише «Низький заряд»,
-        # а не два сповіщення поспіль
-        threshold, title = min(crossed)
+        # Заголовок — за фактичним зарядом: деякі пристрої повідомляють його
+        # великими кроками, і заряд буває набагато нижчим за поріг
+        if battery_level <= 5:
+            title = tr("Майже розряджено")
+        elif battery_level <= 10:
+            title = tr("Критичний заряд")
+        elif battery_level <= 20:
+            title = tr("Низький заряд")
+        else:
+            title = tr("Заряд знижується")
 
-        ending = "!" if threshold <= 10 else "."
+        ending = "!" if battery_level <= 10 else "."
 
         self.show_test_toast(
             title,

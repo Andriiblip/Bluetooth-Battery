@@ -16,6 +16,8 @@ ENGLISH = {
 
     # Типи пристроїв
     "Миша": "Mouse",
+    "Миша {model}": "Mouse {model}",
+    "Донгл 2,4 ГГц": "2.4 GHz dongle",
     "Навушники": "Headphones",
     "Клавіатура": "Keyboard",
     "Телефон": "Phone",
@@ -40,6 +42,14 @@ ENGLISH = {
     "Не підключені ({count})": "Not connected ({count})",
     "Зарядіть": "Charge now",
     "Немає даних": "No data",
+    "Відключити пристрій": "Disconnect device",
+    "Відключити": "Disconnect",
+    "Відключити {name}?": "Disconnect {name}?",
+    "Цей пристрій не працюватиме, доки не підключиться знову. "
+    "Щоб повернути його, скористайтеся ним або натисніть «Підключити».":
+        "This device won't work until it reconnects. "
+        "To bring it back, use the device or click “Connect”.",
+    "{name}: відключення…": "{name}: disconnecting…",
     "Забути пристрій": "Forget device",
     "Прибрати зі списку": "Remove from list",
     "{name}: підключення…": "{name}: connecting…",
@@ -66,6 +76,21 @@ ENGLISH = {
     "{text}\nДані за {time}": "{text}\nData from {time}",
     "{text}. Зарядіть": "{text}. Charge now",
     "{name}: немає даних": "{name}: no data",
+
+    # Прогноз часу роботи
+    "ще менше години": "less than 1 h left",
+    "ще ≈ {count} год": "≈ {count} h left",
+    "ще ≈ {count} дні": "≈ {count} days left",
+    "ще ≈ {count} днів": "≈ {count} days left",
+    "ще понад 2 тижні": "more than 2 weeks left",
+    "менше години": "less than 1 h",
+    "≈ {count} год": "≈ {count} h",
+    "≈ {count} дні": "≈ {count} days",
+    "≈ {count} днів": "≈ {count} days",
+    "понад 2 тижні": "more than 2 weeks",
+    "Прогноз з'явиться, коли заряд знизиться":
+        "The estimate will appear when the battery level drops",
+    "приблизно": "approximately",
     "Bluetooth Battery: віджет": "Bluetooth Battery: widget",
     "Bluetooth Battery: немає підключених пристроїв":
         "Bluetooth Battery: no connected devices",
@@ -181,6 +206,15 @@ ENGLISH = {
         "This device connects by itself: turn it on or press a button on it.",
     "Пристрій не сполучений з Windows. Натисніть «Підключити», щоб сполучити.":
         "The device isn't paired with Windows. Click “Connect” to pair it.",
+    "Пристрій відключено.": "The device is disconnected.",
+    "Пристрій уже відключено.": "The device is already disconnected.",
+    "Пристрій одразу підключився знову. "
+    "Щоб він лишався відключеним, вимкніть його.":
+        "The device reconnected immediately. "
+        "To keep it disconnected, turn it off.",
+    "Windows не дала відключити цей пристрій. Вимкніть його кнопкою на корпусі.":
+        "Windows didn't allow disconnecting this device. "
+        "Turn it off with the button on the device itself.",
     "Помилка Windows: {error}": "Windows error: {error}",
 
     # Налаштування
@@ -242,6 +276,126 @@ ENGLISH = {
     "Не вдалося розпакувати оновлення": "Couldn't unpack the update",
     "Не вдалося запустити встановлення": "Couldn't start the installation",
     "Не вдалося встановити оновлення": "Couldn't install the update",
+
+    # Де показувати заряд
+    "Біля годинника": "Next to the clock",
+    "Показувати заряд": "Show battery level",
+    "Показувати заряд: {place}": "Show battery level: {place}",
+    "На панелі задач": "On the taskbar",
+    "У треї": "In the system tray",
+    "Пристрої поруч із треєм": "Devices next to the system tray",
+    "Окремий значок для кожного пристрою": "A separate icon for each device",
+    "Зараз не вміщується, тому заряд у треї":
+        "It doesn't fit right now, so the charge is shown in the system tray",
+    "Панель задач: лише у Windows 11": "Taskbar: Windows 11 only",
+
+    # Налаштування пристрою
+    "Налаштувати пристрій": "Configure device",
+    "Скинути": "Reset",
+    "Назва": "Name",
+    "Назва пристрою": "Device name",
+    "Загальні": "General",
+    "Свої": "Custom",
+    "Вимкнено": "Off",
+    "Загальні пороги: {levels}%": "General thresholds: {levels}%",
+    "Загальні сповіщення вимкнено": "General notifications are turned off",
+    "Без сповіщень для цього пристрою": "No notifications for this device",
+    "Сповіщати за {levels}%": "Notify at {levels}%",
+    "Сповіщати нижче 100% і за {levels}%": "Notify below 100% and at {levels}%",
+    "Сповіщати, щойно стане менше 100%":
+        "Notify as soon as the charge drops below 100%",
+    "Вибрано порогів: {count}": "Thresholds selected: {count}",
+    "Виберіть хоча б один поріг": "Select at least one threshold",
+    "Сповіщень не буде, доки немає даних про заряд":
+        "No notifications until battery data is available",
+    "Де показувати": "Where to display",
+    "На панелі задач або в треї": "On the taskbar or in the system tray",
+    "Значок з'явиться, коли буде заряд":
+        "The icon appears once there is battery data",
+    "У віджеті": "In the widget",
+    "Значок поверх усіх вікон": "Icon on top of all windows",
+    "Налаштування пристрою скинуто": "Device settings have been reset",
+    "Bluetooth Battery: значки пристроїв приховано":
+        "Bluetooth Battery: device icons are hidden",
+    "Усі пристрої приховано": "All devices are hidden",
+
+    # Історія заряду
+    "Історія заряду": "Battery history",
+    "Доба": "Day",
+    "Тиждень": "Week",
+    "пн": "Mon",
+    "вт": "Tue",
+    "ср": "Wed",
+    "чт": "Thu",
+    "пт": "Fri",
+    "сб": "Sat",
+    "нд": "Sun",
+    "сьогодні, {time}": "today, {time}",
+    "вчора, {time}": "yesterday, {time}",
+    "≈ {count}% за годину": "≈ {count}% per hour",
+    "≈ {count}% за день": "≈ {count}% per day",
+    "менше 1% за день": "less than 1% per day",
+    "немає даних": "no data",
+    "заряджали": "charged",
+    "Збираємо дані": "Collecting data",
+    "Графік з'явиться, коли заряд зміниться":
+        "The chart will appear when the level changes",
+    "Графік заряду": "Battery level chart",
+    "Витрата зараз": "Current usage",
+    "Прогноз": "Forecast",
+    "Останнє заряджання": "Last charge",
+    "Повного заряду": "A full charge",
+    "Зараз {level}%": "Currently {level}%",
+    "Востаннє {level}%, {time}": "Last seen at {level}%, {time}",
+    "Не підключено · востаннє {level}%, {time}":
+        "Not connected · last seen at {level}%, {time}",
+    "замало даних": "not enough data",
+    "не підключено": "not connected",
+    "заряджається": "charging",
+    "звичайно {rate}": "usually {rate}",
+    "від останнього заряджання": "since the last charge",
+    "за теперішньої витрати": "at current usage",
+    "за звичайної витрати": "at normal usage",
+    "з {low}% до {high}%": "from {low}% to {high}%",
+    "зазвичай вистачає": "usually lasts",
+    "Графіки пристроїв": "Device charts",
+    "Зберігаються лише на цьому комп'ютері": "Stored only on this computer",
+    "Очистити": "Clear",
+    "Очистити історію заряду": "Clear battery history",
+    "Очистити історію заряду?": "Clear the battery history?",
+    "Графіки всіх пристроїв буде видалено. "
+    "Прогноз якийсь час буде менш точним.":
+        "The charts for all devices will be removed. "
+        "The forecast will be less accurate for a while.",
+    "Історію заряду очищено": "Battery history has been cleared",
+    "Не вдалося очистити історію заряду": "Couldn't clear the battery history",
+
+    # Перемикач Bluetooth
+    "Увімкнено": "On",
+    "Вмикаємо…": "Turning on…",
+    "Вимикаємо…": "Turning off…",
+    "Bluetooth вимкнено": "Bluetooth is turned off",
+    "Пристрої з'являться, коли його ввімкнути":
+        "Devices will appear when you turn it on",
+    "Увімкнути Bluetooth": "Turn on Bluetooth",
+    "Вимкнути Bluetooth?": "Turn off Bluetooth?",
+    "Вимкнути": "Turn off",
+    "Відключаться: {names}.": "Will be disconnected: {names}.",
+    "Миша й клавіатура не працюватимуть, доки ви не ввімкнете "
+    "Bluetooth знову.":
+        "The mouse and keyboard won't work until you turn Bluetooth back on.",
+    "Миша не працюватиме, доки ви не ввімкнете Bluetooth знову.":
+        "The mouse won't work until you turn Bluetooth back on.",
+    "Клавіатура не працюватиме, доки ви не ввімкнете Bluetooth знову.":
+        "The keyboard won't work until you turn Bluetooth back on.",
+    "Миша й клавіатура, підключені через Bluetooth, не "
+    "працюватимуть, доки ви не ввімкнете його знову.":
+        "A mouse and keyboard connected via Bluetooth won't work "
+        "until you turn it back on.",
+    "Windows не дала змінити стан Bluetooth. "
+    "Спробуйте в Параметрах Windows.":
+        "Windows didn't allow changing the Bluetooth state. "
+        "Try Windows Settings.",
 
     # «Що нового» і підказка про значок
     "Програму оновлено до {version}": "Updated to {version}",

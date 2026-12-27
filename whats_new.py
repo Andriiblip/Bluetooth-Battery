@@ -7,7 +7,15 @@ from updates import APP_VERSION, parse_version
 # APP_VERSION в updates.py. Кожен рядок — окремий пункт у списку.
 # Те саме англійською — у CHANGES_EN нижче
 CHANGES = {
-        "1.5.3": (
+    "1.6.0": (
+        "Заряд пристроїв видно просто на панелі задач (Windows 11)",
+        "Bluetooth можна вмикати й вимикати у програмі",
+        "Пристрої можна відключати й підключати знову, а у списку видно всі пристрої, сполучені з Windows",
+        "Для кожного пристрою можна задати свою назву, сповіщення та місце показу",
+        "З'явилися прогноз часу роботи та історія заряду з графіком (потребує часу для калібрування, на деяких пристроях, які передають дані некоректно, може бути похибка)",
+        "Програма показує заряд бездротових мишей, клавіатур і навушників, підключених через донгл (експериментально)",
+    ),
+    "1.5.3": (
         "Під час підключення й видалення пристрою видно, що дія ще триває",
         "Повідомлення про успішне підключення більше не зникає завчасно",
         "У пошуку пристрої з однаковими назвами легше розрізнити за адресою",
@@ -46,6 +54,14 @@ CHANGES = {
 # Для тих, хто вибрав англійську. Якщо версії тут немає, вікно запропонує
 # подивитися зміни на GitHub
 CHANGES_EN = {
+    "1.6.0": (
+        "Device battery levels are visible right on the taskbar (Windows 11)",
+        "You can turn Bluetooth on and off in the app",
+        "Devices can be disconnected and reconnected, and the list shows all devices paired with Windows",
+        "For each device, you can set a custom name, notifications, and display location",
+        "Battery life forecast and charge history with a chart are now available (calibration takes some time; on some devices that transmit data incorrectly, there may be an error)",
+        "The app displays the battery levels of wireless mice, keyboards, and headphones connected via a dongle (experimental)",
+    ),
         "1.5.3": (
         "When connecting or removing a device, you can see that the action is still in progress",
         "The message about a successful connection no longer disappears prematurely",

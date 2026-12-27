@@ -91,6 +91,8 @@ _LEVEL_COLUMN = {"dark": 1, "light": 2, "copper": 3, "cream": 4}
 
 # Нижче цього порогу заряд критичний: пристрій пора зарядити
 CRITICAL_LEVEL = 20
+# За такого заряду й нижчого радимо «Зарядіть»
+CHARGE_NOW_LEVEL = 15
 
 
 def battery_color(battery, theme="dark"):

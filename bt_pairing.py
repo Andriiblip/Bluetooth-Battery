@@ -11,6 +11,7 @@ import re
 import threading
 import time
 import uuid
+from ctypes import wintypes
 
 from PySide6.QtCore import QThread, Signal
 
@@ -613,6 +614,140 @@ async def reconnect_device(address):
         le.close()
 
 
+# ---------------------------------------------------------------------------
+# Відключення без видалення з Windows
+# ---------------------------------------------------------------------------
+
+# Команда Bluetooth-адаптеру розірвати зв'язок. Права адміністратора не потрібні
+IOCTL_BTH_DISCONNECT_DEVICE = 0x41000C
+ERROR_DEVICE_NOT_CONNECTED = 1167
+
+# Скільки чекати на відключення і скільки потім стежити, чи пристрій
+# не підключився сам (секунди)
+DISCONNECT_WAIT_S = 5
+RECONNECT_WATCH_S = 3
+
+
+def _send_disconnect(address):
+    """Просить усі Bluetooth-адаптери відключити пристрій. Повертає код помилки або 0."""
+
+    bthprops = ctypes.WinDLL("bthprops.cpl", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    # Без типів 64-бітні дескриптори обрізалися б
+    find_first = bthprops.BluetoothFindFirstRadio
+    find_first.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.HANDLE)]
+    find_first.restype = wintypes.HANDLE
+
+    find_next = bthprops.BluetoothFindNextRadio
+    find_next.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.HANDLE)]
+
+    bthprops.BluetoothFindRadioClose.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.DeviceIoControl.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+        ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+        ctypes.c_void_p,
+    ]
+
+    # BLUETOOTH_FIND_RADIO_PARAMS: лише власний розмір
+    params = wintypes.DWORD(ctypes.sizeof(wintypes.DWORD))
+    target = ctypes.c_uint64(address_to_int(address))
+    radio = wintypes.HANDLE()
+
+    search = find_first(ctypes.byref(params), ctypes.byref(radio))
+
+    if not search:
+        return ctypes.get_last_error() or ERROR_DEVICE_NOT_CONNECTED
+
+    code = ERROR_DEVICE_NOT_CONNECTED
+
+    try:
+        while True:
+
+            returned = wintypes.DWORD()
+
+            try:
+                sent = kernel32.DeviceIoControl(
+                    radio, IOCTL_BTH_DISCONNECT_DEVICE,
+                    ctypes.byref(target), ctypes.sizeof(target),
+                    None, 0, ctypes.byref(returned), None
+                )
+                error = 0 if sent else ctypes.get_last_error()
+
+            finally:
+                kernel32.CloseHandle(radio)
+
+            if error == 0:
+                return 0
+
+            # Пристрій під'єднано до іншого адаптера — це ще не відмова
+            if error != ERROR_DEVICE_NOT_CONNECTED:
+                code = error
+
+            if not find_next(search, ctypes.byref(radio)):
+                return code
+
+    finally:
+        bthprops.BluetoothFindRadioClose(search)
+
+
+async def _is_connected(address):
+    """Чи пристрій зараз на зв'язку: як Classic або як BLE."""
+
+    from winrt.windows.devices.bluetooth import BluetoothConnectionStatus
+
+    devices = await _open_devices(address)
+
+    try:
+        return any(
+            device.connection_status == BluetoothConnectionStatus.CONNECTED
+            for device, _info in devices
+        )
+    finally:
+        _close(devices)
+
+
+async def _wait_status(address, connected, seconds):
+    """Чекає, доки пристрій підключиться чи відключиться. False — не дочекалися."""
+
+    deadline = time.monotonic() + seconds
+
+    while True:
+        if await _is_connected(address) == connected:
+            return True
+
+        if time.monotonic() >= deadline:
+            return False
+
+        await asyncio.sleep(0.5)
+
+
+async def disconnect_device(address):
+    """Відключає пристрій, лишаючи його сполученим. Повертає (успіх, повідомлення)."""
+
+    if not await _is_connected(address):
+        return True, tr("Пристрій уже відключено.")
+
+    code = await asyncio.to_thread(_send_disconnect, address)
+    logger.info("Відключення %s: код %s", address, code)
+
+    if not await _wait_status(address, False, DISCONNECT_WAIT_S if code == 0 else 0):
+        return False, tr(
+            "Windows не дала відключити цей пристрій. Вимкніть його кнопкою на корпусі."
+        )
+
+    # Мишка від руху, а деякі навушники й самі одразу підключаються знову
+    if await _wait_status(address, True, RECONNECT_WATCH_S):
+        logger.info("%s одразу підключився знову", address)
+        return False, tr(
+            "Пристрій одразу підключився знову. "
+            "Щоб він лишався відключеним, вимкніть його."
+        )
+
+    return True, tr("Пристрій відключено.")
+
+
 # Скільки чекати на список сполучених пристроїв (секунди)
 PAIRED_TIMEOUT_S = 20
 
@@ -650,7 +785,11 @@ def get_paired_addresses():
 
 
 class PairingThread(QThread):
-    """Фонове сполучення («pair»), підключення («reconnect») або видалення («unpair»)."""
+    """Фонова дія з пристроєм.
+
+    «pair» — сполучення, «reconnect» — підключення, «disconnect» — відключення,
+    «unpair» — видалення з Windows.
+    """
 
     pin_shown = Signal(str)
     done = Signal(bool, str)
@@ -674,6 +813,9 @@ class PairingThread(QThread):
                 ok, message = asyncio.run(run_interruptible(self, work))
             elif self.action == "reconnect":
                 work = reconnect_device(self.address)
+                ok, message = asyncio.run(run_interruptible(self, work))
+            elif self.action == "disconnect":
+                work = disconnect_device(self.address)
                 ok, message = asyncio.run(run_interruptible(self, work))
             else:
                 ok, message = asyncio.run(unpair_device(self.address))

@@ -21,6 +21,7 @@ from winrt.windows.devices.bluetooth.genericattributeprofile import (
 from winrt.windows.storage.streams import DataReader
 
 from device_icons import kind_from_appearance, kind_from_class
+from dongle_battery import get_dongle_devices
 from gamepad_battery import is_switch_controller_name, read_switch_batteries
 from language import tr
 
@@ -697,7 +698,10 @@ def get_bluetooth_devices():
 
         return result
 
-    return run_with_timeout(collect_devices())
+    devices = run_with_timeout(collect_devices())
+
+    # Миша через донгл 2,4 ГГц: Windows не вважає її Bluetooth-пристроєм
+    return devices + get_dongle_devices(devices)
 
 
 def get_classic_bluetooth_devices():

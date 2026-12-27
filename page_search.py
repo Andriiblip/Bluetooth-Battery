@@ -339,23 +339,12 @@ class SearchPageMixin:
         if address == UNKNOWN_ADDRESS:
             return
 
-        if address.upper() not in self.saved_addresses():
+        found = next((
+            device for device in self.last_scan_devices or []
+            if address_key(device["address"]) == address_key(address)
+        ), {"name": name})
 
-            found = next((
-                device for device in self.last_scan_devices or []
-                if address_key(device["address"]) == address_key(address)
-            ), {"name": name})
-
-            self.settings.setValue(
-                "saved_devices",
-                self.saved_device_list()
-                # «Без назви» не зберігаємо: напис залежить від мови програми
-                + [{
-                    "name": found.get("name") or "",
-                    "address": address,
-                    "kind": found.get("kind"),
-                }]
-            )
+        self.save_known_device(address, found.get("name"), found.get("kind"))
 
         # Кнопка «Додати» стає позначкою «Додано»
         self.render_search()

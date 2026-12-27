@@ -233,6 +233,7 @@ class DesktopWidget(QWidget):
         self._look = look_for(size)
         self._devices = []
         self._stale = False
+        self._hidden = False
         self._hovered = False
 
         # Перетягування: де натиснули і зсув курсора від кута віджета
@@ -250,8 +251,9 @@ class DesktopWidget(QWidget):
     # Дані
     # -------------------------
 
-    def set_devices(self, devices, stale=False):
+    def set_devices(self, devices, stale=False, hidden=False):
         """devices: список {"name", "kind", "battery", "tooltip"}.
+        hidden: чи є підключені пристрої, які користувач сховав із віджета.
 
         Порядок сталий (за типом і назвою), щоб значки не мінялися місцями.
         """
@@ -261,6 +263,7 @@ class DesktopWidget(QWidget):
             key=lambda item: (KIND_ORDER.index(item["kind"]), item["name"].lower())
         )
         self._stale = stale
+        self._hidden = hidden
         self.update_size()
 
     def set_size(self, size):
@@ -404,7 +407,10 @@ class DesktopWidget(QWidget):
     def tooltip_at(self, position):
 
         if not self._devices:
-            return tr("Немає підключених пристроїв")
+            return (
+                tr("Усі пристрої приховано") if self._hidden
+                else tr("Немає підключених пристроїв")
+            )
 
         for index, device in enumerate(self._devices):
             if cell_rect(index, self._look).contains(position):
