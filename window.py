@@ -180,6 +180,7 @@ class BluetoothMonitor(
         self.tray_icon.activated.connect(self.on_tray_activated)
 
         self.taskbar_panel.clicked.connect(self.show_tray_popup)
+        self.taskbar_panel.double_clicked.connect(self.on_tray_double_click)
         self.taskbar_panel.menu_requested.connect(self.show_panel_menu)
         # У черзі: значки трею перебудовуємо вже після зміни стану панелі
         self.taskbar_panel.state_changed.connect(
@@ -723,17 +724,22 @@ class BluetoothMonitor(
         return tr("Bluetooth Battery: немає підключених пристроїв")
 
     def on_tray_activated(self, reason):
-        # Другий швидкий клік Windows називає подвійним: для нас це
-        # звичайний клік, який закриває щойно відкрите віконце
-        if reason in (
-            QSystemTrayIcon.ActivationReason.Trigger,
-            QSystemTrayIcon.ActivationReason.DoubleClick,
-        ):
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
             self.show_tray_popup()
+
+        elif reason == QSystemTrayIcon.ActivationReason.DoubleClick:
+            self.on_tray_double_click()
 
         elif reason == QSystemTrayIcon.ActivationReason.Context:
             pos = QCursor.pos()
             QTimer.singleShot(100, lambda: self.show_tray_menu(pos))
+
+    def on_tray_double_click(self):
+        """Перший клік уже відкрив або закрив віконце, другий відкриває
+        сторінку «Пристрої»."""
+
+        self.take_icon_click()
+        self.show_window()
 
     def show_tray_menu(self, cursor):
         """Меню трею (ПКМ): на тій самій висоті, що й віконце (ЛКМ)."""

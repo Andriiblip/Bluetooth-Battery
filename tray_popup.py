@@ -700,9 +700,11 @@ class TrayWindow(QWidget):
         if not self.isVisible():
             self._menu_open = False
             self._over_notification = False
-            # Кнопку, якою віконце відкрили, ще можуть тримати
-            self._mouse_down = True
             self.show()
+
+        # Кнопку, якою сторінку відкрили, ще можуть тримати. Це не клік
+        # повз віконце, навіть якщо воно вже було видно (подвійний клік)
+        self._mouse_down = True
 
         self.raise_()
         self.activateWindow()
