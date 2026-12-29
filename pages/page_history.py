@@ -657,23 +657,24 @@ class HistoryPageMixin:
         now = time.time()
         history = self.history.device(address_key(key))
         connected = device.get("status") == "Connected"
+        fresh = address_key(key) not in self.stale_keys
 
         self.history_title.setText(self.shown_name(key, device))
         self.history_title.setToolTip(self.history_title.text())
         self.history_chart.set_data(
-            history, self.history_head(history, connected, now),
+            history, self.history_head(history, connected, fresh, now),
             self.history_span, now
         )
         self.fill_history_cards(address_key(key), history, connected, now)
 
-    def history_head(self, history, connected, now):
+    def history_head(self, history, connected, fresh, now):
 
         level = history.level()
 
         if level is None:
             return tr("Немає даних")
 
-        if connected and history.open and not self.last_error:
+        if connected and history.open and fresh:
             return tr("Зараз {level}%", level=level)
 
         seen = when_text(history.last_seen(), now, today=False)

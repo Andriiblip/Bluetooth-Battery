@@ -2,6 +2,7 @@
 # рядок-батарея і підпис, що обрізає довгий текст.
 
 import logging
+from weakref import WeakKeyDictionary
 
 from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QThread, Signal
 from PySide6.QtGui import (
@@ -22,7 +23,7 @@ from qfluentwidgets import (
     setCustomStyleSheet,
 )
 
-from interface.app_theme import THEMES, battery_color, battery_fill
+from interface.app_theme import LIGHT_THEMES, THEMES, battery_color, battery_fill
 from bluetooth.windows_device_manager import get_bluetooth_devices
 
 logger = logging.getLogger(__name__)
@@ -30,14 +31,14 @@ logger = logging.getLogger(__name__)
 
 class WindowsMonitorThread(QThread):
 
-    devices_updated = Signal(list)
+    # Пристрої й текст помилки, якщо частину з них оновити не вдалося
+    devices_updated = Signal(list, str)
     monitor_error = Signal(str)
 
     def run(self):
 
         try:
-            devices = get_bluetooth_devices()
-            self.devices_updated.emit(devices)
+            self.devices_updated.emit(*get_bluetooth_devices())
 
         except Exception as error:
 
@@ -440,14 +441,52 @@ class RowDrag:
 
 
 # -------------------------
-# Віджети бібліотеки в кольорах кремової теми
+# Віджети бібліотеки в кольорах світлої та кремової тем
 # -------------------------
-# Світлий режим бібліотеки вмикає лише кремова тема, тож її кольори задаємо
-# один раз: під час зміни теми бібліотека сама бере потрібний варіант.
+# Бібліотека знає лише один світлий режим, а таких тем у нас дві. Тому віджет
+# з власними кольорами оновлюємо, коли світла тема змінюється на кремову чи
+# навпаки. Між світлим і темним режимом бібліотека перемикає сама.
 
-def cream_button_style():
+_light_theme = "cream"
 
-    c = THEMES["cream"]
+# Віджет -> функція, що задає йому кольори. Видалені віджети зникають самі
+_LIGHT_WIDGETS = WeakKeyDictionary()
+
+
+def light_colors():
+    """Кольори для світлого режиму бібліотеки."""
+
+    return THEMES[_light_theme]
+
+
+def follow_light_theme(widget, paint):
+    """Викликає paint(widget) зараз і після кожної зміни світлої теми."""
+
+    _LIGHT_WIDGETS[widget] = paint
+    paint(widget)
+
+
+def set_light_theme(theme_key):
+    """Викликати під час зміни теми. Темні теми нічого тут не змінюють."""
+
+    global _light_theme
+
+    if theme_key not in LIGHT_THEMES or theme_key == _light_theme:
+        return
+
+    _light_theme = theme_key
+
+    for widget, paint in list(_LIGHT_WIDGETS.items()):
+        try:
+            paint(widget)
+        except RuntimeError:
+            # Віджет уже видалено разом зі сторінкою
+            _LIGHT_WIDGETS.pop(widget, None)
+
+
+def light_button_style():
+
+    c = light_colors()
 
     return f"""
         PushButton {{
@@ -469,9 +508,16 @@ def make_button(text=""):
     """Звичайна кнопка."""
 
     button = PushButton(text)
-    setCustomStyleSheet(button, cream_button_style(), "")
+    follow_light_theme(button, _paint_button)
 
     return button
+
+
+def _paint_button(button):
+
+    # Вигляд неактивної кнопки, якщо його задала style_disabled
+    extra = getattr(button, "disabled_style", "")
+    setCustomStyleSheet(button, light_button_style() + extra, extra)
 
 
 def style_line_edit(edit, colors):
@@ -513,17 +559,19 @@ def style_disabled(button, colors):
         }}
     """
     # Акцентна кнопка (підклас) має власні кольори
-    plain_button = type(button) is PushButton
-
-    setCustomStyleSheet(
-        button, (cream_button_style() if plain_button else "") + qss, qss
-    )
+    if type(button) is PushButton:
+        button.disabled_style = qss
+        follow_light_theme(button, _paint_button)
+    else:
+        setCustomStyleSheet(button, qss, qss)
 
 
 def plain(label):
     """Підпис бібліотеки з основним кольором тексту."""
 
-    label.setTextColor(QColor(THEMES["cream"]["text"]), QColor("#FFFFFF"))
+    follow_light_theme(label, lambda label: label.setTextColor(
+        QColor(light_colors()["text"]), QColor("#FFFFFF")
+    ))
 
     return label
 
@@ -537,7 +585,7 @@ class PillButton(PillPushButton):
             super().paintEvent(event)
             return
 
-        c = THEMES["cream"]
+        c = light_colors()
 
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)

@@ -335,11 +335,15 @@ class BatteryHistory:
         self._devices = {}
         self._saved = {}
 
-    def update(self, levels, now):
-        """levels: ключ -> заряд підключених пристроїв."""
+    def update(self, levels, now, unknown=()):
+        """levels: ключ -> заряд підключених пристроїв.
+
+        unknown: кого не вдалося опитати. Відрізок не закриваємо: якщо перерва
+        затягнеться, це помітить DeviceHistory.add.
+        """
 
         for key, device in self._devices.items():
-            if device.open and key not in levels:
+            if device.open and key not in levels and key not in unknown:
                 device.open = False
                 self._save(key, now)
 

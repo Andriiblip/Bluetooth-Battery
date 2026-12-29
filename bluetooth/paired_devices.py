@@ -14,7 +14,11 @@ from winrt.windows.devices.enumeration import DeviceInformation
 
 from pages.page_devices import address_key, is_same_device
 from core.threads import start_thread
-from bluetooth.windows_device_manager import reported_kind, run_with_timeout
+from bluetooth.windows_device_manager import (
+    log_error,
+    reported_kind,
+    run_with_timeout,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -68,8 +72,9 @@ async def _collect():
 
             try:
                 kind = await _read_kind(device_class, info)
-            except Exception:
-                logger.exception("Не вдалося дізнатися тип сполученого пристрою")
+            except Exception as error:
+                # Повторюється з кожним опитуванням, доки пристрій не готовий
+                log_error(f"Тип сполученого пристрою {name or address}", error)
                 kind = None
 
             devices.append({

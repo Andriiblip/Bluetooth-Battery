@@ -202,8 +202,8 @@ _declare(gdi32.DeleteDC, wintypes.BOOL, wintypes.HDC)
 def panel_theme(theme, light_taskbar):
     """Ключ THEMES для тексту просто на панелі задач.
 
-    Кремова тема розрахована на світлий фон, тож на темній панелі задач
-    замість неї беремо темну.
+    Світла й кремова теми розраховані на світлий фон, тож на темній панелі
+    задач замість них беремо темну.
     """
 
     if light_taskbar:
@@ -249,13 +249,13 @@ def draw_icon(painter, kind, x, y, size, line, color):
     )
 
 
-def device_colors(device, theme, stale):
+def device_colors(device, theme):
     """Кольори заряду і значка."""
 
     colors = THEMES[theme]
     battery = device["battery"]
 
-    if stale or battery is None:
+    if device.get("stale") or battery is None:
         return colors["secondary"], colors["secondary"]
 
     # У світлої панелі задач акцентного кольору немає
@@ -295,10 +295,10 @@ def draw_border(painter, rect, theme, hovered=False, scale=1):
     )
 
 
-def draw_device(painter, x, middle, width, device, theme, stale=False, scale=1):
+def draw_device(painter, x, middle, width, device, theme, scale=1):
     """Значок, відсоток і смужка. middle: середина панелі задач по вертикалі."""
 
-    color, icon_color = device_colors(device, theme, stale)
+    color, icon_color = device_colors(device, theme)
     row = middle + ROW_OFFSET * scale
     size = ICON_SIZE * scale
 
@@ -316,10 +316,10 @@ def draw_device(painter, x, middle, width, device, theme, stale=False, scale=1):
     )
 
 
-def draw_column_device(painter, center, y, device, theme, stale=False):
+def draw_column_device(painter, center, y, device, theme):
     """Те саме стовпчиком: панель задач збоку. center: її середина."""
 
-    color, icon_color = device_colors(device, theme, stale)
+    color, icon_color = device_colors(device, theme)
 
     draw_icon(
         painter, device["kind"], center - ICON_SIZE / 2, y, ICON_SIZE, ICON_LINE,
@@ -430,7 +430,6 @@ class TaskbarPanel(QObject):
 
         self._devices = []
         self._empty_text = ""
-        self._stale = False
         self._theme = "dark"
         self._hovered = False
         self._tip_index = None
@@ -498,15 +497,15 @@ class TaskbarPanel(QObject):
             self._destroy()
             self._set_state(UNAVAILABLE)
 
-    def set_devices(self, devices, stale, theme, empty_text):
-        """devices: [{"name", "kind", "battery", "tooltip"}] зліва направо.
+    def set_devices(self, devices, theme, empty_text):
+        """devices: [{"name", "kind", "battery", "tooltip", "stale"}]
+        зліва направо.
         theme: ключ THEMES (див. panel_theme).
         empty_text: підказка, коли показувати нічого."""
 
         self._empty_text = empty_text
 
         self._devices = devices
-        self._stale = stale
         self._theme = theme
 
         if self._enabled:
@@ -935,12 +934,11 @@ class TaskbarPanel(QObject):
         for device in self._devices[:self._count]:
             if self._vertical:
                 draw_column_device(
-                    painter, width / 2, position, device, self._theme, self._stale
+                    painter, width / 2, position, device, self._theme
                 )
             else:
                 draw_device(
-                    painter, position, height / 2, cell, device, self._theme,
-                    self._stale
+                    painter, position, height / 2, cell, device, self._theme
                 )
             position += cell + gap
 

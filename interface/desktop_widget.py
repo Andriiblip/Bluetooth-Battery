@@ -232,7 +232,6 @@ class DesktopWidget(QWidget):
         self._place = place
         self._look = look_for(size)
         self._devices = []
-        self._stale = False
         self._hidden = False
         self._hovered = False
 
@@ -251,8 +250,8 @@ class DesktopWidget(QWidget):
     # Дані
     # -------------------------
 
-    def set_devices(self, devices, stale=False, hidden=False, ordered=False):
-        """devices: список {"name", "kind", "battery", "tooltip"}.
+    def set_devices(self, devices, hidden=False, ordered=False):
+        """devices: список {"name", "kind", "battery", "tooltip", "stale"}.
         hidden: чи є підключені пристрої, які користувач сховав із віджета.
 
         ordered: порядок задав користувач, лишаємо його. Інакше він сталий
@@ -263,7 +262,6 @@ class DesktopWidget(QWidget):
             devices,
             key=lambda item: (KIND_ORDER.index(item["kind"]), item["name"].lower())
         )
-        self._stale = stale
         self._hidden = hidden
         self.update_size()
 
@@ -456,7 +454,7 @@ class DesktopWidget(QWidget):
         battery = device["battery"]
 
         color = (
-            COLORS["secondary"] if self._stale or battery is None
+            COLORS["secondary"] if device.get("stale") or battery is None
             else battery_color(battery)
         )
 

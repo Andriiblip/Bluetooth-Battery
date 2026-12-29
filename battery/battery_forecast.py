@@ -121,20 +121,23 @@ class BatteryForecasts:
         # Ключ -> чи заряджається: лише для пристроїв, які самі це кажуть
         self._charging = {}
 
-    def update(self, levels, charging=None):
+    def update(self, levels, charging=None, unknown=()):
         """Свіжі дані опитування. levels: ключ -> заряд підключених пристроїв.
 
         charging: ключ -> чи заряджається, якщо пристрій сам це повідомляє.
+        unknown: пристрої, які цього разу не вдалося опитати.
         """
 
         now = time.time()
         self._charging = charging or {}
 
         if self._history is not None:
-            self._history.update(levels, now)
+            self._history.update(levels, now, unknown)
 
         # Пристрій відключили: наступного разу час рахуємо заново
-        for key in [key for key in self._seen if key not in levels]:
+        for key in [
+            key for key in self._seen if key not in levels and key not in unknown
+        ]:
             del self._seen[key]
             self._save(key, now)
 

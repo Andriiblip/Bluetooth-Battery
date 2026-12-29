@@ -657,51 +657,107 @@ class WindowsBluetoothManager:
 # Загальна функція отримання пристроїв
 # =====================================
 
-def get_bluetooth_devices():
+# Останні вдалі результати кожної частини опитування
+_last_found = {}
 
-    async def collect_devices():
+# Частини, що зараз не вдаються: про збій пишемо в журнал раз, а не щопівхвилини
+_failed_parts = set()
 
-        manager = WindowsBluetoothManager()
 
-        ble_devices = await manager.get_devices()
-        classic_devices = await manager.get_classic_devices()
-        aep_devices = await manager.get_aep_devices()
+def read_part(name, work):
+    """Одна частина опитування: (пристрої, помилка або None).
 
-        all_devices = {}
+    Якщо вона не вдалася, повертає копії попередніх пристроїв із позначкою
+    "stale": інакше вони хибно стали б «не підключеними».
+    """
 
-        # Порядок важливий: спершу BLE (там є заряд), потім Classic і AEP.
-        # Ключ без регістру й роздільників, щоб один і той самий пристрій
-        # з адресою в різному записі не потрапляв у список двічі.
-        for device in (
-            ble_devices
-            + classic_devices
-            + aep_devices
+    try:
+        devices = run_with_timeout(work)
+
+    except Exception as error:
+
+        if name not in _failed_parts:
+            _failed_parts.add(name)
+            logger.exception("Помилка опитування пристроїв: %s", name)
+
+        return [
+            {**device, "stale": True} for device in _last_found.get(name, [])
+        ], error
+
+    _failed_parts.discard(name)
+    _last_found[name] = [dict(device) for device in devices]
+
+    return devices, None
+
+
+def merge_devices(devices):
+    """Прибирає повтори: один пристрій можуть знайти кілька частин."""
+
+    all_devices = {}
+
+    # Ключ без регістру й роздільників, щоб один і той самий пристрій
+    # з адресою в різному записі не потрапляв у список двічі.
+    for device in devices:
+
+        key = normalize_key(
+            device.get("address")
+            or device.get("id")
+            or device.get("name")
+        )
+
+        if not key:
+            continue
+
+        known = all_devices.setdefault(key, device)
+
+        # Свіжий заряд кращий за старий з частини, що не вдалася
+        if (
+            known.get("stale") and not device.get("stale")
+            and device.get("battery") is not None
         ):
+            device["kind"] = device.get("kind") or known.get("kind")
+            all_devices[key] = device
+            continue
 
-            key = normalize_key(
-                device.get("address")
-                or device.get("id")
-                or device.get("name")
-            )
+        # Телефон, наприклад, повідомляє тип лише через Classic
+        known["kind"] = known.get("kind") or device.get("kind")
 
-            if not key:
-                continue
+    return list(all_devices.values())
 
-            known = all_devices.setdefault(key, device)
 
-            # Телефон, наприклад, повідомляє тип лише через Classic
-            known["kind"] = known.get("kind") or device.get("kind")
+def get_bluetooth_devices():
+    """(пристрої, текст помилки або "").
 
-        result = list(all_devices.values())
+    Частини опитуємо окремо: збій в одній не заважає решті. Виняток — лише
+    коли не вдалося нічого й показати немає чого.
+    """
 
-        log("FINAL DEVICES:", result)
+    manager = WindowsBluetoothManager()
 
-        return result
+    found = []
+    problem = None
 
-    devices = run_with_timeout(collect_devices())
+    # Порядок важливий: спершу BLE (там є заряд), потім Classic і AEP
+    for name, read in (
+        ("BLE", manager.get_devices),
+        ("Classic", manager.get_classic_devices),
+        ("AEP", manager.get_aep_devices),
+    ):
+        devices, error = read_part(name, read())
+        found += devices
+        problem = problem or error
+
+    devices = merge_devices(found)
 
     # Миша через донгл 2,4 ГГц: Windows не вважає її Bluetooth-пристроєм
-    return devices + get_dongle_devices(devices)
+    devices += get_dongle_devices(devices)
+
+    log("FINAL DEVICES:", devices)
+
+    if problem is not None and not devices:
+        raise problem
+
+    return devices, (str(problem) or repr(problem)) if problem else ""
 
 
 def get_classic_bluetooth_devices():

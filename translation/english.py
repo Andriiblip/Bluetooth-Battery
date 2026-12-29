@@ -248,6 +248,7 @@ ENGLISH = {
     "Тема програми": "App theme",
     "Тема: {name}": "Theme: {name}",
     "Темна": "Dark",
+    "Світла": "Light",
     "Кремова": "Cream",
     "Мідна": "Copper",
     "Мова": "Language",

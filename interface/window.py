@@ -19,7 +19,7 @@ from qfluentwidgets import (
 )
 
 from core.app_log import log_dir
-from interface.app_theme import THEME_ACCENTS, THEMES, battery_fill
+from interface.app_theme import LIGHT_THEMES, THEME_ACCENTS, THEMES, battery_fill
 from battery.battery_forecast import BatteryForecasts
 from battery.battery_history import BatteryHistory
 from interface.desktop_widget import DEFAULT_SIZE, DesktopWidget, size_value
@@ -40,6 +40,7 @@ from taskbar.tray_icon import (
     taskbar_is_light,
 )
 from interface.tray_popup import TrayWindow, popup_position
+from interface.widgets import set_light_theme
 from updates.updates import APP_VERSION, RELEASE_PAGE
 from updates.whats_new import SEEN_VERSION_KEY, changes_text, mark_seen, was_updated
 
@@ -129,13 +130,11 @@ class BluetoothMonitor(
         self.last_update_text = ""
         self.last_update_time = ""
         self.last_error = ""
+        # Пристрої (address_key), чиї дані застаріли: їх не вдалося оновити
+        self.stale_keys = set()
         self.card_state = {}
         self.tray_state = {}
         self.monitor_thread = None
-
-        # «Світлу» тему замінила «Кремова»
-        if self.settings.value("theme") == "Світла":
-            self.settings.setValue("theme", "Кремова")
 
         # Тема "Неон" прибрана: збережену стару тему міняємо на темну
         if self.settings.value("theme", DEFAULT_THEME) not in THEME_KEYS:
@@ -435,7 +434,8 @@ class BluetoothMonitor(
         Мідна тема побудована на темному режимі з мідним акцентом.
         """
 
-        setTheme(Theme.LIGHT if key == "cream" else Theme.DARK)
+        set_light_theme(key)
+        setTheme(Theme.LIGHT if key in LIGHT_THEMES else Theme.DARK)
         setThemeColor(THEME_ACCENTS[key])
 
     def apply_app_theme(self):
@@ -563,28 +563,27 @@ class BluetoothMonitor(
         else:
             self.redraw_last_devices()
 
-    def add_tooltips(self, devices, stale):
+    def add_tooltips(self, devices):
 
         for device in devices:
             name, battery = device["name"], device["battery"]
             device["tooltip"] = (
                 tr("{name}: немає даних", name=name) if battery is None
                 else self.device_tray_tooltip(
-                    name, battery, stale, device["forecast"]
+                    name, battery, device["stale"], device["forecast"]
                 )
             )
 
     def update_taskbar_panel(self, light_taskbar):
         """Передає панелі підключені пристрої з останнього опитування."""
 
-        stale = bool(self.last_error)
         connected = self.popup_devices()
         devices = [
             device for device in connected if self.shown_in_tray(device["key"])
         ]
-        self.add_tooltips(devices, stale)
+        self.add_tooltips(devices)
         self.taskbar_panel.set_devices(
-            devices, stale, panel_theme(self.theme_key(), light_taskbar),
+            devices, panel_theme(self.theme_key(), light_taskbar),
             self.no_icons_text(connected)
         )
 
@@ -624,15 +623,14 @@ class BluetoothMonitor(
     def update_desktop_widget(self):
         """Передає віджету підключені пристрої з останнього опитування."""
 
-        stale = bool(self.last_error)
         connected = self.popup_devices()
         devices = [
             device for device in connected if self.shown_in_widget(device["key"])
         ]
 
-        self.add_tooltips(devices, stale)
+        self.add_tooltips(devices)
         self.desktop_widget.set_devices(
-            devices, stale, hidden=len(devices) < len(connected),
+            devices, hidden=len(devices) < len(connected),
             ordered=self.manual_order()
         )
 

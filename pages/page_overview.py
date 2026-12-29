@@ -84,6 +84,7 @@ class OverviewPageMixin:
                 "type": type_name,
                 "battery": int(battery) if battery is not None else None,
                 "forecast": self.forecast_text(key),
+                "stale": bool(device.get("stale")),
             }
 
         # Порядок такий самий, як на сторінці «Пристрої»
@@ -118,12 +119,11 @@ class OverviewPageMixin:
 
         devices = self.popup_devices()
         theme = self.theme_key()
-        stale = bool(self.last_error)
 
         off = self.bluetooth_is_off()
         movable = self.manual_order() and len(devices) > 1
         state = (
-            devices, theme, stale, off, movable, self.devicePixelRatioF()
+            devices, theme, off, movable, self.devicePixelRatioF()
         )
 
         if state == self.overview_state:
@@ -137,7 +137,7 @@ class OverviewPageMixin:
             row.deleteLater()
 
         for device in devices:
-            row = self.make_overview_row(device, theme, stale)
+            row = self.make_overview_row(device, theme)
             row.set_movable(movable)
             self.overview_list.addWidget(row)
 
@@ -176,7 +176,7 @@ class OverviewPageMixin:
         # Той самий порядок одразу всюди, і цей список теж
         self.redraw_last_devices()
 
-    def make_overview_row(self, device, theme, stale):
+    def make_overview_row(self, device, theme):
 
         colors = self.theme_colors()
         battery = device["battery"]
@@ -188,7 +188,7 @@ class OverviewPageMixin:
         row.drag_finished.connect(self.finish_overview_drag)
         row.setFixedHeight(ROW_HEIGHT)
         row.setToolTip(device["name"])
-        row.set_state(battery, theme, stale=stale)
+        row.set_state(battery, theme, stale=device["stale"])
 
         layout = QHBoxLayout(row)
         # Знизу смужка заряду

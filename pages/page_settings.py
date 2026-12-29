@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QAbstractButton,
     QButtonGroup,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QVBoxLayout,
@@ -66,6 +67,7 @@ from interface.widgets import (
 # Назва теми в налаштуваннях -> ключ у THEMES
 THEME_KEYS = {
     "Темна": "dark",
+    "Світла": "light",
     "Кремова": "cream",
     "Мідна": "copper",
 }
@@ -616,8 +618,13 @@ class SettingsPageMixin:
 
         row = SettingRow(
             FluentIcon.PALETTE, lambda: tr("Тема програми"),
-            height=110, stacked=True
+            height=174, stacked=True
         )
+
+        # Чотири зразки в один ряд не вміщуються: по два
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        row.under.addLayout(grid)
 
         group = QButtonGroup(self)
         current = self.settings.value("theme", DEFAULT_THEME)
@@ -625,7 +632,7 @@ class SettingsPageMixin:
         # Назва теми -> її зразок
         self.theme_swatches = {}
 
-        for name in THEME_KEYS:
+        for index, name in enumerate(THEME_KEYS):
             swatch = ThemeSwatch(name)
             swatch.setChecked(name == current)
             swatch.clicked.connect(
@@ -633,7 +640,7 @@ class SettingsPageMixin:
             )
             group.addButton(swatch)
             self.theme_swatches[name] = swatch
-            row.under.addWidget(swatch)
+            grid.addWidget(swatch, index // 2, index % 2)
 
         row.under.addStretch()
 
