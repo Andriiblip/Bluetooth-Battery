@@ -3,10 +3,10 @@ import threading
 
 from PySide6.QtWidgets import QApplication
 
-import app_log
-import update_install
-from single_instance import SingleInstance
-from threads import finish_process
+from core import app_log
+from updates import update_install
+from core.single_instance import SingleInstance
+from core.threads import finish_process
 
 if __name__ == "__main__":
     app_log.setup()
@@ -34,7 +34,7 @@ if __name__ == "__main__":
         sys.exit(0)
 
     # Важкі модулі завантажуємо лише в першій копії
-    from window import BluetoothMonitor
+    from interface.window import BluetoothMonitor
 
     window = BluetoothMonitor()
     guard.show_requested.connect(window.show_window)

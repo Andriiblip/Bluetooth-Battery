@@ -5,7 +5,7 @@ a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[('bluetooth_battery.ico', '.')],
+    datas=[('assets/bluetooth_battery.ico', 'assets')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
@@ -32,7 +32,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=['bluetooth_battery.ico'],
+    icon=['assets/bluetooth_battery.ico'],
 )
 coll = COLLECT(
     exe,
