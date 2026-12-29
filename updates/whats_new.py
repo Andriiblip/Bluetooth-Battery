@@ -7,6 +7,11 @@ from updates.updates import APP_VERSION, parse_version
 # APP_VERSION в updates.py. Кожен рядок — окремий пункт у списку.
 # Те саме англійською — у CHANGES_EN нижче
 CHANGES = {
+    "1.7.1": (
+        "Повернуто світлу тему, кремова теж лишилася",
+        "Подвійний клік по значку програми знову відкриває велике вікно",
+        "Якщо частину пристроїв не вдалося оновити, решта однаково показує свіжий заряд, а ті, що не оновилися, стають сірими",
+    ),
     "1.7.0": (
         "Пристрої можна переставляти перетягуванням і в малому вікні програми",
         "Порядок пристроїв, який ви задали вручну, одразу діє на панелі задач, у системному треї та у віджеті",
@@ -66,6 +71,11 @@ CHANGES = {
 # Для тих, хто вибрав англійську. Якщо версії тут немає, вікно запропонує
 # подивитися зміни на GitHub
 CHANGES_EN = {
+    "1.7.1": (
+        "The light theme has been restored, and the cream theme is still available",
+        "Double-clicking the app icon reopens the large window",
+        "If some devices could not be updated, the rest still show the current battery level, while those that were not updated turn gray",
+    ),
     "1.7.0": (
         "Devices can be rearranged by dragging and dropping, even in the app's small window",
         "The order of devices that you set manually takes effect immediately in the taskbar, the system tray, and the widget",
