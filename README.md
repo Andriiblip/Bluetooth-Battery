@@ -13,7 +13,7 @@ A Windows app that displays the battery levels of Bluetooth devices and helps yo
 - Estimated runtime and charge history with a chart
 - Turning Bluetooth on and off, pairing, connecting, and disconnecting devices
 - Battery levels of devices connected via a 2.4 GHz dongle (experimental, supported models only)
-- Ukrainian and English languages, dark, cream, and copper themes
+- Ukrainian and English languages, dark, light, cream, and copper themes
 
 The accuracy of the charge level depends on the device: some devices report only an approximate value, while others do not report it at all.
 
