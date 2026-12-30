@@ -116,6 +116,10 @@ ENGLISH = {
         "Turn on pairing mode on the device. This takes about 10 seconds.",
     "Не вдалося виконати пошук": "Search failed",
     "Перевірте, чи ввімкнено Bluetooth": "Check that Bluetooth is turned on",
+    "Windows не бачить Bluetooth-адаптера":
+        "Windows cannot detect the Bluetooth adapter",
+    "Перевірте його в Диспетчері пристроїв, а USB-адаптер під'єднайте знову":
+        "Check it in Device Manager and reconnect the USB adapter",
     "Пристроїв не знайдено": "No devices found",
     "Увімкніть на пристрої режим сполучення":
         "Turn on pairing mode on the device",

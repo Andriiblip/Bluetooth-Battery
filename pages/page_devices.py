@@ -35,7 +35,9 @@ from bluetooth.bt_pairing import (
     NOT_CONNECTED_MESSAGE,
     SELF_CONNECT_MESSAGE,
     PairingThread,
+    address_key,
     is_bluetooth_address,
+    is_same_device,
 )
 from interface.device_icons import DEFAULT_KIND, detect_device_type, device_pixmap
 from translation.language import current_language, keep_translated, tr
@@ -1472,6 +1474,7 @@ class DevicesPageMixin:
         thread.pin_requested.connect(self.ask_connect_pin)
         thread.found.connect(self.replace_connecting_address)
         thread.done.connect(self.connect_finished)
+        thread.old_removed.connect(self.old_pairing_removed)
 
         # Той самий слот, що й «Забути»
         self.set_device_thread(thread)
@@ -1732,6 +1735,12 @@ class DevicesPageMixin:
         # Windows відключає пристрій не миттєво: оновлюємо картки трохи згодом
         QTimer.singleShot(1500, self.refresh_windows_devices)
 
+    def old_pairing_removed(self, address):
+        """Пристрій змінив адресу: старої вже немає у Windows, прибираємо й тут."""
+
+        self.forget_paired_device(address)
+        self.remove_saved_device(address, quiet=True)
+
     def remove_saved_device(self, address, name="", quiet=False):
         """Прибирає пристрій зі списку, доданого на сторінці «Додати пристрій»."""
 
@@ -1897,38 +1906,6 @@ def toast_text(text):
 
     # Спецсимволи PowerShell
     return text.replace("`", "``").replace("$", "`$")
-
-
-def is_same_device(first, second):
-    """Чи це той самий пристрій після нового сполучення.
-
-    Деякі миші щоразу змінюють другий байт адреси: D1:01:AA:BB:CC:DD
-    стає D1:05:AA:BB:CC:DD. У двох різних мишей однієї моделі
-    відрізняється й решта адреси.
-    """
-
-    names = [
-        str(device.get("name") or "").strip().casefold()
-        for device in (first, second)
-    ]
-    keys = [address_key(device.get("address")) for device in (first, second)]
-
-    return (
-        names[0] == names[1] != ""
-        and len(keys[0]) == len(keys[1]) == 12
-        and keys[0][:2] + keys[0][4:] == keys[1][:2] + keys[1][4:]
-    )
-
-
-def address_key(address):
-    """Адреса для порівняння: без регістру й роздільників."""
-
-    return (
-        str(address or "")
-        .upper()
-        .replace(":", "")
-        .replace("-", "")
-    )
 
 
 def device_count_text(count):

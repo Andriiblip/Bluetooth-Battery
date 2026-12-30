@@ -25,7 +25,12 @@ from qfluentwidgets import (
 from qfluentwidgets.common.font import getFont
 
 from interface.app_theme import battery_color
-from bluetooth.bt_pairing import PairingThread, is_bluetooth_address
+from bluetooth.bt_pairing import (
+    NO_ADAPTER,
+    NO_ADAPTER_HINT,
+    PairingThread,
+    is_bluetooth_address,
+)
 from interface.device_icons import detect_device_type, device_pixmap
 from bluetooth.device_manager import BluetoothScanner
 from translation.language import keep_translated, tr
@@ -388,13 +393,20 @@ class SearchPageMixin:
             ))
 
         elif self.scan_error:
+            no_adapter = self.scan_error == NO_ADAPTER
+
             row = self.make_message_row(
-                tr("Не вдалося виконати пошук"),
-                tr("Перевірте, чи ввімкнено Bluetooth"),
+                tr(NO_ADAPTER) if no_adapter
+                else tr("Не вдалося виконати пошук"),
+                tr(NO_ADAPTER_HINT) if no_adapter
+                else tr("Перевірте, чи ввімкнено Bluetooth"),
                 button=True, error=True
             )
+
             # Технічні подробиці: у підказці й журналі
-            row.setToolTip(self.scan_error)
+            if not no_adapter:
+                row.setToolTip(self.scan_error)
+
             self.search_list.addWidget(row)
 
         elif devices:
@@ -709,6 +721,7 @@ class SearchPageMixin:
         thread.pin_shown.connect(self.show_pairing_pin)
         thread.pin_requested.connect(self.ask_pairing_pin)
         thread.done.connect(self.pair_finished)
+        thread.old_removed.connect(self.old_pairing_removed)
 
         start_thread(thread)
 

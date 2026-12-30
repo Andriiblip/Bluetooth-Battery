@@ -1,10 +1,20 @@
 
 import asyncio
 import logging
+import time
 
 from PySide6.QtCore import QThread, Signal
 from bleak import BleakScanner
-from bluetooth.bt_pairing import discover_devices, get_paired_addresses
+from bleak.exc import (
+    BleakBluetoothNotAvailableError,
+    BleakBluetoothNotAvailableReason,
+)
+from bluetooth.bt_pairing import (
+    NO_ADAPTER,
+    discover_devices,
+    get_paired_addresses,
+    without_old_addresses,
+)
 from interface.device_icons import kind_from_appearance
 from core.threads import run_interruptible
 from bluetooth.windows_device_manager import get_classic_bluetooth_devices
@@ -103,6 +113,8 @@ class BluetoothScanner(QThread):
                 else:
                     device.setdefault("paired", None)
 
+            devices = without_old_addresses(devices)
+
             logger.info("Пошук: знайдено %d пристроїв", len(devices))
 
             self.devices_found.emit(devices)
@@ -111,8 +123,15 @@ class BluetoothScanner(QThread):
             logger.info("Пошук скасовано")
 
         except Exception as error:
-            logger.exception("Помилка пошуку пристроїв")
-            self.scan_error.emit(str(error))
+            if (
+                isinstance(error, BleakBluetoothNotAvailableError)
+                and error.reason == BleakBluetoothNotAvailableReason.NO_BLUETOOTH
+            ):
+                logger.warning(NO_ADAPTER)
+                self.scan_error.emit(NO_ADAPTER)
+            else:
+                logger.exception("Помилка пошуку пристроїв")
+                self.scan_error.emit(str(error))
 
         finally:
             self.scan_finished.emit()
@@ -121,8 +140,15 @@ class BluetoothScanner(QThread):
 
         # Одночасно: BLE-пошук і пошук Windows. Windows віддає й сполучені
         # пристрої (підключені чи ні), і Classic-навушники в режимі сполучення
+        heard = {}
+
+        def remember_time(device, _advertisement):
+            heard[device.address] = time.time()
+
         discovered, windows_found = await asyncio.gather(
-            BleakScanner.discover(timeout=8.0, return_adv=True),
+            BleakScanner.discover(
+                timeout=8.0, return_adv=True, detection_callback=remember_time
+            ),
             discover_devices(10.0),
             return_exceptions=True
         )
@@ -147,7 +173,8 @@ class BluetoothScanner(QThread):
                 "name": name,
                 "address": address,
                 "kind": advertised_kind(advertisement),
-                "rssi": advertisement.rssi
+                "rssi": advertisement.rssi,
+                "seen": heard.get(address)
             })
 
         # Додаємо те, що знайшла Windows, без дублікатів
@@ -165,6 +192,7 @@ class BluetoothScanner(QThread):
             existing["paired"] = found["paired"]
             existing["connected"] = found["connected"]
             existing["name"] = existing["name"] or found["name"]
+            existing["seen"] = max(existing["seen"] or 0, found["seen"] or 0) or None
             existing["kind"] = found["kind"] or existing["kind"]
 
             if existing["rssi"] is None:

@@ -57,6 +57,15 @@ SAME_BATTERY_MARGIN = 3
 # повтори не потрібні
 _logged_errors = set()
 
+# Незнайомі USB-пристрої, номери яких уже записано в журнал
+_logged_unknown = set()
+
+# Так позначає USB бібліотека hidapi; Bluetooth-пристрої має під іншим номером
+HID_BUS_USB = 1
+
+# Канали миші, клавіатури й мультимедійних кнопок (вони є і в навушників)
+INPUT_CHANNELS = {(0x0001, 0x0002), (0x0001, 0x0006), (0x000C, 0x0001)}
+
 # (приймач, місце пристрою на ньому) -> коли він востаннє був на зв'язку
 _last_awake = {}
 
@@ -1332,6 +1341,52 @@ def _read_receiver(entry, read, name):
     return answer if isinstance(answer, list) else [answer]
 
 
+def _log_unknown(entries):
+    """Записує в журнал USB-пристрої, яких немає у списках приймачів.
+
+    За цим рядком видно, який приймач додати, якщо користувач пише, що його
+    миші немає у програмі. Дротовий пристрій від донгла тут не відрізнити.
+    Самим пристроям нічого не надсилаємо, серійний номер не записуємо.
+    """
+
+    unknown = {}
+
+    for entry in entries:
+        ids = (entry["vendor_id"], entry["product_id"])
+
+        if (
+            ids not in _logged_unknown
+            and entry.get("bus_type", HID_BUS_USB) == HID_BUS_USB
+            and not any(ids in receivers for receivers in RECEIVERS.values())
+        ):
+            unknown.setdefault(ids, []).append(entry)
+
+    for ids, channels in unknown.items():
+        _logged_unknown.add(ids)
+
+        if not any(
+            (entry.get("usage_page"), entry.get("usage")) in INPUT_CHANNELS
+            for entry in channels
+        ):
+            continue
+
+        name = " ".join(
+            f"{channels[0].get('manufacturer_string') or ''} "
+            f"{channels[0].get('product_string') or ''}".split()
+        )
+
+        logger.info(
+            "Незнайомий USB-пристрій (донгл або дротовий) %04X:%04X «%s», канали: %s",
+            *ids, name, ", ".join(sorted({
+                "%s/%04X:%04X" % (
+                    entry.get("interface_number"),
+                    entry.get("usage_page") or 0, entry.get("usage") or 0
+                )
+                for entry in channels
+            }))
+        )
+
+
 def _read_dongles():
     """[(приймач, його номери, DongleState), ...] для відомих приймачів."""
 
@@ -1344,6 +1399,13 @@ def _read_dongles():
     except Exception:
         _log_once("", "Не вдалося знайти донгли")
         return []
+
+    # Запис у журнал не має завадити читати заряд
+    try:
+        _log_unknown(entries)
+
+    except Exception:
+        _log_once("unknown", "Не вдалося записати незнайомі USB-пристрої")
 
     states = []
 

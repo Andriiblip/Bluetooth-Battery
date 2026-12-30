@@ -20,6 +20,13 @@ from core.threads import run_interruptible
 
 logger = logging.getLogger(__name__)
 
+# Адаптера немає: вийнято, вимкнено в Диспетчері пристроїв або збій драйвера.
+# Просто вимкнений Bluetooth — це інше, його видно за перемикачем.
+NO_ADAPTER = "Windows не бачить Bluetooth-адаптера"
+NO_ADAPTER_HINT = (
+    "Перевірте його в Диспетчері пристроїв, а USB-адаптер під'єднайте знову"
+)
+
 # Bluetooth-адреса у вигляді AA:BB:CC:DD:EE:FF
 _MAC_RE = re.compile(r"([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})")
 
@@ -83,8 +90,113 @@ def address_from_id(device_id):
     return found[-1].upper() if found else None
 
 
+def is_same_device(first, second):
+    """Чи це той самий пристрій після нового сполучення.
+
+    Деякі миші щоразу змінюють другий байт адреси: D1:01:AA:BB:CC:DD
+    стає D1:05:AA:BB:CC:DD. У двох різних мишей однієї моделі
+    відрізняється й решта адреси.
+    """
+
+    names = [
+        str(device.get("name") or "").strip().casefold()
+        for device in (first, second)
+    ]
+    keys = [address_key(device.get("address")) for device in (first, second)]
+
+    return (
+        names[0] == names[1] != ""
+        and len(keys[0]) == len(keys[1]) == 12
+        and keys[0][:2] + keys[0][4:] == keys[1][:2] + keys[1][4:]
+    )
+
+
+def address_key(address):
+    """Адреса для порівняння: без регістру й роздільників."""
+
+    return (
+        str(address or "")
+        .upper()
+        .replace(":", "")
+        .replace("-", "")
+    )
+
+
+def without_old_addresses(devices):
+    """Прибирає старі адреси пристроїв, які змінили адресу.
+
+    Одразу після «Забути» Windows ще вважає стару адресу присутньою, тож
+    миша була б у пошуку двічі. Лишаємо адресу, яку чули останньою.
+
+    Старе сполучення Windows пам'ятає й після нового. Якщо пристрій уже
+    підключено під іншою адресою, старий запис не показуємо.
+
+    Але несполучену адресу, яку чули під час пошуку, лишаємо: це миша
+    в режимі сполучення, а про її відключення Windows ще не знає.
+    """
+
+    def is_old(device):
+        in_pairing_mode = device.get("paired") is not True and device.get("seen")
+
+        if device.get("connected") is not True and not in_pairing_mode and any(
+            other.get("connected") is True and is_same_device(device, other)
+            for other in devices
+        ):
+            return True
+
+        return device.get("paired") is not True and any(
+            other.get("paired") is not True
+            and (other.get("seen") or 0) > (device.get("seen") or 0)
+            and is_same_device(device, other)
+            for other in devices
+        )
+
+    return [device for device in devices if not is_old(device)]
+
+
 def status_name(status):
     return getattr(status, "name", str(status))
+
+
+async def adapter_is_missing():
+    """Чи точно немає адаптера. Якщо дізнатися не вдалося — False."""
+
+    from winrt.windows.devices.bluetooth import BluetoothAdapter
+
+    try:
+        return await BluetoothAdapter.get_default_async() is None
+
+    except Exception as error:
+        logger.debug("Перевірка адаптера: %r", error)
+        return False
+
+
+async def explain_failure(work, check_first=False):
+    """Виконує дію; якщо вона не вдалася через адаптер, каже саме про це.
+
+    check_first: не починати без адаптера. Нове сполучення спершу видаляє
+    старе, і без адаптера пристрій лишився б зовсім несполученим.
+    """
+
+    if check_first and await adapter_is_missing():
+        work.close()
+        ok = False
+    else:
+        try:
+            ok, message = await work
+
+        except Exception:
+            if not await adapter_is_missing():
+                raise
+            ok = False
+
+        else:
+            if ok or not await adapter_is_missing():
+                return ok, message
+
+    logger.warning(NO_ADAPTER)
+
+    return ok, f"{tr(NO_ADAPTER)}. {tr(NO_ADAPTER_HINT)}."
 
 
 async def _open_devices(address, classic_first=False):
@@ -143,7 +255,9 @@ async def _from_device_id(device_id):
     return [(None, info)] if info is not None else []
 
 
-async def pair_device(address, on_pin=None, device_id=None, on_ask_pin=None):
+async def pair_device(
+    address, on_pin=None, device_id=None, on_ask_pin=None, on_paired=None
+):
     """Сполучає пристрій із Windows. Повертає (успіх, повідомлення).
 
     device_id — ідентифікатор із пошуку Windows (discover_unpaired). З ним
@@ -152,6 +266,8 @@ async def pair_device(address, on_pin=None, device_id=None, on_ask_pin=None):
 
     on_ask_pin(відповідь): пристрій вимагає PIN, указаний в інструкції.
     Його передають викликом відповідь(pin), а None скасовує сполучення.
+
+    on_paired(адреса): створено нове сполучення.
     """
 
     from winrt.windows.devices.enumeration import (
@@ -277,6 +393,9 @@ async def pair_device(address, on_pin=None, device_id=None, on_ask_pin=None):
             DevicePairingResultStatus.ALREADY_PAIRED,
         )
 
+        if status == DevicePairingResultStatus.PAIRED and on_paired is not None:
+            on_paired(address)
+
         if cancelled and not ok:
             name = "PAIRING_CANCELED"
 
@@ -327,6 +446,7 @@ AEP_PRESENT = "System.Devices.Aep.IsPresent"
 AEP_CONNECTED = "System.Devices.Aep.IsConnected"
 AEP_CLASS_MAJOR = "System.Devices.Aep.Bluetooth.Cod.Major"
 AEP_CLASS_MINOR = "System.Devices.Aep.Bluetooth.Cod.Minor"
+AEP_LAST_SEEN = "System.Devices.Aep.Bluetooth.LastSeenTime"
 AEP_APPEARANCE = "System.Devices.Aep.Bluetooth.Le.Appearance"
 
 # Протоколи Bluetooth Classic і Bluetooth LE
@@ -347,13 +467,81 @@ def unbox_bool(value):
         return None
 
 
+class FoundDevices:
+    """Знайдені пристрої за повідомленнями кількох спостерігачів Windows.
+
+    Спершу Windows віддає все, що пам'ятає, і каже, що воно поруч. Секунд
+    за п'ять вона прибирає записи, яких в ефірі немає: наприклад, стару
+    адресу миші, яка після нового сполучення змінила її.
+    """
+
+    def __init__(self):
+        self._items = {}
+        self._watchers = {}
+        self._lock = threading.Lock()
+
+    def add(self, watcher, item):
+        key = item["device_id"]
+
+        with self._lock:
+            # Новіше повідомлення має бути останнім
+            self._items.pop(key, None)
+            self._items[key] = item
+            self._watchers.setdefault(key, set()).add(watcher)
+
+    def heard(self, key, mark):
+        """Оновлення від Windows. mark — її позначка часу останнього сигналу.
+
+        Сам час не беремо: Windows віддає місцевий, позначений як UTC.
+        Але якщо позначка змінилася, то пристрій щойно подав сигнал.
+        """
+
+        with self._lock:
+            item = self._items.get(key)
+
+            if item is not None and mark and mark != item.get("mark"):
+                item["mark"] = mark
+                item["seen"] = time.time()
+
+    def remove(self, watcher, key):
+        with self._lock:
+            watchers = self._watchers.get(key, set())
+            watchers.discard(watcher)
+
+            if not watchers:
+                self._items.pop(key, None)
+
+    def result(self):
+        """По одному пристрою на адресу: BLE і Classic можуть мати спільну."""
+
+        with self._lock:
+            items = list(self._items.values())
+
+        found = {}
+
+        for item in items:
+            old = found.get(item["address"], {})
+
+            found[item["address"]] = {
+                **item,
+                "name": item["name"] or old.get("name", ""),
+                "rssi": item["rssi"] if item["rssi"] is not None else old.get("rssi"),
+                "paired": item["paired"] or bool(old.get("paired")),
+                "connected": item["connected"] or bool(old.get("connected")),
+                "kind": item["kind"] or old.get("kind"),
+                "seen": max(item.get("seen") or 0, old.get("seen") or 0) or None,
+            }
+
+        return list(found.values())
+
+
 async def discover_devices(seconds=10.0):
     """Bluetooth-пристрої так, як їх бачать Параметри Windows.
 
     Повертає і сполучені з Windows пристрої (з позначкою, чи підключені
     вони зараз), і несполучені поблизу, зокрема Classic-навушники
     в режимі сполучення. Список словників
-    {"name", "address", "rssi", "paired", "connected", "kind", "device_id"}.
+    {"name", "address", "rssi", "paired", "connected", "kind", "device_id", "seen"}.
     """
 
     from winrt.windows.devices.bluetooth import BluetoothDevice, BluetoothLEDevice
@@ -365,10 +553,9 @@ async def discover_devices(seconds=10.0):
     from interface.device_icons import kind_from_appearance, kind_from_class
     from bluetooth.windows_device_manager import get_property, unbox_number
 
-    found = {}
-    lock = threading.Lock()
+    found = FoundDevices()
 
-    def remember(info):
+    def remember(watcher, info):
         try:
             properties = info.properties
 
@@ -395,20 +582,29 @@ async def discover_devices(seconds=10.0):
                 number(AEP_CLASS_MAJOR), number(AEP_CLASS_MINOR), info.name
             ) or kind_from_appearance(number(AEP_APPEARANCE))
 
-            with lock:
-                old = found.get(address)
-                found[address] = {
-                    "name": info.name or (old or {}).get("name", ""),
-                    "address": address,
-                    "rssi": rssi if rssi is not None else (old or {}).get("rssi"),
-                    "paired": paired or bool((old or {}).get("paired")),
-                    "connected": connected or bool((old or {}).get("connected")),
-                    "kind": kind or (old or {}).get("kind"),
-                    "device_id": info.id,
-                }
+            found.add(watcher, {
+                "name": info.name or "",
+                "address": address,
+                "rssi": rssi,
+                "paired": paired,
+                "connected": connected,
+                "kind": kind,
+                "device_id": info.id,
+                "mark": unbox_time(get_property(properties, AEP_LAST_SEEN)),
+                # Час сигналу, який почули саме під час цього пошуку
+                "seen": None,
+            })
 
         except Exception:
             logger.exception("Помилка обробки знайденого пристрою")
+
+    def heard(update):
+        try:
+            found.heard(
+                update.id, unbox_time(get_property(update.properties, AEP_LAST_SEEN))
+            )
+        except Exception as error:
+            logger.debug("Оновлення від Windows: %r", error)
 
     # Офіційні селектори (запускають активний пошук Classic-пристроїв)
     # і загальний, яким користуються Параметри Windows
@@ -421,7 +617,7 @@ async def discover_devices(seconds=10.0):
 
     watchers = []
 
-    for selector in selectors:
+    for index, selector in enumerate(selectors):
 
         try:
             watcher = DeviceInformation.create_watcher(
@@ -429,14 +625,15 @@ async def discover_devices(seconds=10.0):
                 [
                     AEP_SIGNAL, AEP_PAIRED, AEP_PRESENT, AEP_CONNECTED,
                     AEP_CLASS_MAJOR, AEP_CLASS_MINOR, AEP_APPEARANCE,
+                    AEP_LAST_SEEN,
                 ],
                 DeviceInformationKind.ASSOCIATION_ENDPOINT,
             )
 
             # Windows надсилає події лише за наявності всіх трьох обробників
-            watcher.add_added(lambda _w, info: remember(info))
-            watcher.add_updated(lambda _w, _update: None)
-            watcher.add_removed(lambda _w, _update: None)
+            watcher.add_added(lambda _w, info, i=index: remember(i, info))
+            watcher.add_updated(lambda _w, update: heard(update))
+            watcher.add_removed(lambda _w, gone, i=index: found.remove(i, gone.id))
 
             watcher.start()
             watchers.append(watcher)
@@ -454,8 +651,7 @@ async def discover_devices(seconds=10.0):
             except Exception:
                 pass
 
-    with lock:
-        result = list(found.values())
+    result = without_old_addresses(found.result())
 
     logger.info(
         "Пошук Windows: пристроїв %d, із них сполучених %d",
@@ -682,6 +878,19 @@ FIND_SECONDS = 12
 _BLE_MARK_RE = re.compile(r"^LE[\s_-]+|[\s_(\[-]+BLE[)\]]*$", re.IGNORECASE)
 
 
+def unbox_time(value):
+    """Позначка часу (секунди) із «запакованого» значення Windows, None якщо невідомо."""
+
+    if value is None:
+        return None
+
+    try:
+        import winrt.system as winrt_system
+        return winrt_system.unbox_date_time(value).timestamp()
+    except Exception:
+        return None
+
+
 def base_name(name):
     """Назва без позначки BLE: однакова в обох записів навушників."""
     return _BLE_MARK_RE.sub("", str(name or "").strip()).strip().casefold()
@@ -757,7 +966,7 @@ async def _is_paired(address):
 
 async def connect_device(
     address, name="", kind=None, on_pin=None, on_search=None, on_found=None,
-    on_ask_pin=None
+    on_ask_pin=None, on_paired=None
 ):
     """Підключає пристрій, а несполучений спершу знаходить і сполучає.
 
@@ -783,7 +992,7 @@ async def connect_device(
         ok, message = await reconnect_device(device["address"])
     else:
         ok, message = await pair_device(
-            device["address"], on_pin, device["device_id"], on_ask_pin
+            device["address"], on_pin, device["device_id"], on_ask_pin, on_paired
         )
 
     if (
@@ -804,6 +1013,115 @@ async def repair_device(address, *args):
         return ok, message
 
     return await connect_device(address, *args)
+
+
+# ---------------------------------------------------------------------------
+# Старі сполучення пристрою, який змінив адресу
+# ---------------------------------------------------------------------------
+
+# Скільки чекати, доки щойно сполучений пристрій підключиться, і скільки
+# він має лишатися підключеним (секунди)
+NEW_PAIRING_WAIT_S = 20
+NEW_PAIRING_STABLE_S = 3
+
+
+async def _paired_le_devices():
+    """Сполучені BLE-пристрої: [{"name", "address", "connected"}, ...]."""
+
+    from winrt.windows.devices.bluetooth import (
+        BluetoothConnectionStatus,
+        BluetoothLEDevice,
+    )
+    from winrt.windows.devices.enumeration import DeviceInformation
+
+    selector = BluetoothLEDevice.get_device_selector_from_pairing_state(True)
+    devices = []
+
+    for info in await DeviceInformation.find_all_async_aqs_filter(selector):
+
+        device = await BluetoothLEDevice.from_id_async(info.id)
+
+        # Стан невідомий: такий запис не чіпаємо
+        if device is None:
+            continue
+
+        try:
+            devices.append({
+                "name": info.name,
+                "address": address_from_id(info.id),
+                "connected": (
+                    device.connection_status == BluetoothConnectionStatus.CONNECTED
+                ),
+            })
+        finally:
+            device.close()
+
+    return devices
+
+
+def old_pairings(devices, address):
+    """Старі адреси пристрою address. Порожньо, якщо сам він не підключений."""
+
+    new = next(
+        (
+            device for device in devices
+            if address_key(device["address"]) == address_key(address)
+        ), None
+    )
+
+    if new is None or not new["connected"]:
+        return []
+
+    return [
+        device["address"] for device in devices
+        if device is not new and not device["connected"]
+        and is_same_device(device, new)
+    ]
+
+
+async def forget_old_pairings(address):
+    """Видаляє з Windows старі сполучення щойно сполученого пристрою.
+
+    Лише коли він підключився під новою адресою й не відключається.
+    Повертає видалені адреси.
+    """
+
+    deadline = time.monotonic() + NEW_PAIRING_WAIT_S
+
+    while True:
+        devices = await _paired_le_devices()
+
+        if old_pairings(devices, address):
+            break
+
+        # Іншого запису цього пристрою немає: чекати нема чого
+        new = [
+            device for device in devices
+            if address_key(device["address"]) == address_key(address)
+        ]
+        has_twin = any(
+            device is not new[0] and is_same_device(device, new[0])
+            for device in devices
+        ) if new else True
+
+        if not has_twin or time.monotonic() >= deadline:
+            return []
+
+        await asyncio.sleep(2)
+
+    await asyncio.sleep(NEW_PAIRING_STABLE_S)
+
+    removed = []
+
+    for old in old_pairings(await _paired_le_devices(), address):
+
+        logger.info("Старе сполучення %s: пристрій тепер має адресу %s", old, address)
+        ok, _message = await unpair_device(old)
+
+        if ok:
+            removed.append(old)
+
+    return removed
 
 
 # ---------------------------------------------------------------------------
@@ -991,6 +1309,8 @@ class PairingThread(QThread):
     search_started = Signal()
     found = Signal(str, str)
     done = Signal(bool, str)
+    # Після done: видалено старе сполучення цього самого пристрою
+    old_removed = Signal(str)
 
     def __init__(
         self, action, address, device_id=None, parent=None, name="", kind=None
@@ -1001,6 +1321,25 @@ class PairingThread(QThread):
         self.device_id = device_id
         self.name = name
         self.kind = kind
+        # Адреса, для якої щойно створено сполучення
+        self.new_address = None
+
+    def remember_paired(self, address):
+        self.new_address = address
+
+    def forget_old(self):
+
+        try:
+            for address in asyncio.run(
+                run_interruptible(self, forget_old_pairings(self.new_address))
+            ):
+                self.old_removed.emit(address)
+
+        except asyncio.CancelledError:
+            pass
+
+        except Exception as error:
+            logger.warning("Не вдалося прибрати старе сполучення: %r", error)
 
     def run(self):
 
@@ -1011,12 +1350,16 @@ class PairingThread(QThread):
             if self.action == "pair":
                 work = pair_device(
                     self.address, self.pin_shown.emit, self.device_id,
-                    self.pin_requested.emit
+                    self.pin_requested.emit, self.remember_paired
                 )
-                ok, message = asyncio.run(run_interruptible(self, work))
+                ok, message = asyncio.run(
+                    run_interruptible(self, explain_failure(work))
+                )
             elif self.action == "reconnect":
                 work = reconnect_device(self.address)
-                ok, message = asyncio.run(run_interruptible(self, work))
+                ok, message = asyncio.run(
+                    run_interruptible(self, explain_failure(work))
+                )
             elif self.action in ("connect", "repair"):
                 action = (
                     connect_device if self.action == "connect" else repair_device
@@ -1024,12 +1367,18 @@ class PairingThread(QThread):
                 work = action(
                     self.address, self.name, self.kind, self.pin_shown.emit,
                     self.search_started.emit, self.found.emit,
-                    self.pin_requested.emit
+                    self.pin_requested.emit, self.remember_paired
                 )
-                ok, message = asyncio.run(run_interruptible(self, work))
+                ok, message = asyncio.run(
+                    run_interruptible(self, explain_failure(
+                        work, check_first=self.action == "repair"
+                    ))
+                )
             elif self.action == "disconnect":
                 work = disconnect_device(self.address)
-                ok, message = asyncio.run(run_interruptible(self, work))
+                ok, message = asyncio.run(
+                    run_interruptible(self, explain_failure(work))
+                )
             else:
                 ok, message = asyncio.run(unpair_device(self.address))
 
@@ -1042,3 +1391,6 @@ class PairingThread(QThread):
             ok, message = False, tr("Помилка Windows: {error}", error=error)
 
         self.done.emit(ok, message)
+
+        if ok and self.new_address:
+            self.forget_old()
