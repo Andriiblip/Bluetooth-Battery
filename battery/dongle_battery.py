@@ -6,8 +6,9 @@
 # та сама команда могла б означати щось інше. Усі запити тільки читають
 # стан, налаштувань пристрою вони не змінюють.
 #
-# На справжній миші перевірено лише приймач 249A:5C2F. Решту додано
-# за описами протоколів з відкритих проєктів:
+# На справжніх мишах перевірено лише приймачі 249A:5C2F (Proove Superfight)
+# і 248A:8373 (Proove Taipan). Решту додано за описами протоколів
+# з відкритих проєктів:
 #   Ajazz        Rockeyxx/aj179-linux, Wachitugo/cheddar, battery-hub/battery-hub
 #   Logitech     pwr-Solaar/Solaar, battery-hub/battery-hub
 #   Razer        openrazer/openrazer, battery-hub/battery-hub
@@ -224,6 +225,62 @@ def _read_ajazz_sonix(device, entry, name):
     level = _ask_feature(device, _padded([0x00, 0xF7], 65), parse_ajazz_sonix)
 
     return DongleState(name, level, None, True) if level else _asleep(name)
+
+
+# =====================================
+# Proove Gaming Taipan: приймач 248A:8373
+# =====================================
+
+TAIPAN_REPORT = 0x05
+TAIPAN_BATTERY = 0x48
+
+# Приймач повідомляє не відсотки, а число: 750 — порожня, 987 — повна.
+# Такі самі межі в програмі виробника.
+TAIPAN_EMPTY = 750
+TAIPAN_FULL = 987
+
+
+def _taipan_checksum(data):
+    return sum(data) & 0xFF ^ 0x66
+
+
+def taipan_request(command):
+    body = [0xFA, command, 0x00, 0x00, 0x00, 0x00]
+
+    return _padded([TAIPAN_REPORT, _taipan_checksum(body)] + body, 33)
+
+
+def parse_taipan(data):
+    """(заряд, чи під'єднано кабель) або None, якщо це не відповідь про заряд.
+
+    Заряд None — приймач є, а миші на зв'язку немає.
+    """
+
+    if len(data) < 8 or data[0] != TAIPAN_REPORT or data[2] != 0xFA:
+        return None
+
+    if data[3] != TAIPAN_BATTERY or data[1] != _taipan_checksum(data[2:8]):
+        return None
+
+    raw = data[4] | data[5] << 8
+
+    if not raw:
+        return None, False
+
+    level = round((raw - TAIPAN_EMPTY) * 100 / (TAIPAN_FULL - TAIPAN_EMPTY))
+
+    # Миша відповідає, тож зовсім порожньою бути не може
+    return min(max(level, 1), 100), bool(data[6])
+
+
+def _read_taipan(device, entry, name):
+
+    answer = _ask(device, taipan_request(TAIPAN_BATTERY), parse_taipan)
+
+    if answer is None or answer[0] is None:
+        return _asleep(name)
+
+    return DongleState(name, *answer, True)
 
 
 # =====================================
@@ -1034,6 +1091,9 @@ MICE = {
         _read_ajazz_sonix,
         lambda entry: (entry.get("usage_page"), entry.get("usage")) == (0xFFFF, 2),
         "Ajazz"
+    ),
+    (0x248A, 0x8373): (
+        _read_taipan, _channel(0x0001, 0x0000, 0), "PG Taipan"
     ),
     (0x03F0, 0x028E): (
         _read_hyperx, _on_page(0xFF00), "HyperX Pulsefire Haste Wireless"

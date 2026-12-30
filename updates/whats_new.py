@@ -7,6 +7,11 @@ from updates.updates import APP_VERSION, parse_version
 # APP_VERSION в updates.py. Кожен рядок — окремий пункт у списку.
 # Те саме англійською — у CHANGES_EN нижче
 CHANGES = {
+    "1.7.2": (
+        "Після нового сполучення програма сама прибирає старий запис того самого пристрою",
+        "У пошуку більше немає зайвих записів: пристроїв, яких немає поруч, і вже підключеної миші",
+        "Якщо Windows не бачить Bluetooth-адаптера, програма прямо про це повідомляє",
+    ),
     "1.7.1": (
         "Повернуто світлу тему, кремова теж лишилася",
         "Подвійний клік по значку програми знову відкриває велике вікно",
@@ -71,6 +76,11 @@ CHANGES = {
 # Для тих, хто вибрав англійську. Якщо версії тут немає, вікно запропонує
 # подивитися зміни на GitHub
 CHANGES_EN = {
+    "1.7.2": (
+        "After a new pairing, the app automatically removes the old entry for that same device",
+        "The search results no longer include unnecessary entries: devices that aren't nearby and a mouse that's already connected",
+        "If Windows does not detect a Bluetooth adapter, the app will notify you directly",
+    ),
     "1.7.1": (
         "The light theme has been restored, and the cream theme is still available",
         "Double-clicking the app icon reopens the large window",
