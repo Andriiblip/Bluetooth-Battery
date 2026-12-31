@@ -717,7 +717,8 @@ class DevicesPageMixin:
         while len(trays) < len(devices):
             tray = QSystemTrayIcon(self)
             tray.activated.connect(self.on_tray_activated)
-            trays.append(tray)
+            # Кожен новий значок Windows ставить ліворуч від попередніх
+            trays.insert(0, tray)
 
         place = self.connected_place()
         keys = sorted(
@@ -726,7 +727,8 @@ class DevicesPageMixin:
 
         self.device_tray_icons = dict(zip(keys, trays))
 
-        for key, tray in self.device_tray_icons.items():
+        # Показуємо справа наліво: тоді нові значки одразу стають за порядком
+        for key, tray in reversed(self.device_tray_icons.items()):
 
             name, kind, battery, forecast, stale = devices[key]
 
@@ -746,7 +748,8 @@ class DevicesPageMixin:
             )
             tray.show()
 
-        # Де Windows поставила новий значок, видно лише трохи згодом
+        # Де Windows справді поставила новий значок, видно лише трохи згодом:
+        # якщо не там, де чекали, пристрої розподілимо ще раз
         if added:
             QTimer.singleShot(TRAY_PLACE_MS, self.redraw_last_devices)
 

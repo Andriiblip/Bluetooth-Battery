@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 import uuid
 
 from winrt.windows.devices.bluetooth import (
@@ -42,6 +43,18 @@ ONLY_CONNECTED_SELECTOR = True
 # з пристроєм). Якщо не вдалося, діє повний шлях, як раніше.
 BATTERY_FAST_PATH = True
 
+# Мишки, у яких заряд завжди питаємо напряму: так він свіжіший
+DIRECT_BATTERY_NAMES = ("PG Superfight", "PG Taipan")
+
+# Решту BLE-пристроїв питаємо, лише коли Windows не знає їхнього заряду,
+# і нечасто, щоб не витрачати їхню батарею (секунди)
+ASK_AGAIN_S = 5 * 60
+# Одразу після підключення пристрій може бути ще не готовий
+ASK_AFTER_FAILURE_S = 60
+ASK_AFTER_FAILURES_S = 10 * 60
+# Пристрій, що мовчить, не має затримувати опитування решти
+ASK_TIMEOUT_S = 8
+
 
 BATTERY_SERVICE_UUID = uuid.UUID(
     "0000180f-0000-1000-8000-00805f9b34fb"
@@ -65,6 +78,10 @@ def log(*args):
     if DEBUG:
         print(*args)
 
+
+# Кого питали про заряд (див. ask_battery):
+# id -> (коли питати знову, остання відповідь, скільки невдач поспіль)
+_asked = {}
 
 # Помилки, які вже є в журналі
 _logged_errors = set()
@@ -385,6 +402,36 @@ class WindowsBluetoothManager:
             if device is not None:
                 device.close()
 
+    async def ask_battery(self, device_id):
+        """Заряд від самого пристрою, коли Windows його не знає, або None.
+
+        Між запитами повертає попередню відповідь.
+        """
+
+        now = time.monotonic()
+        next_time, battery, failures = _asked.get(device_id, (now, None, 0))
+
+        if now < next_time:
+            return battery
+
+        try:
+            battery = valid_battery(await asyncio.wait_for(
+                self.get_battery_level(device_id), ASK_TIMEOUT_S
+            ))
+
+        except asyncio.TimeoutError:
+            battery = None
+
+        if battery is not None:
+            failures, wait = 0, ASK_AGAIN_S
+        else:
+            failures += 1
+            wait = ASK_AFTER_FAILURE_S if failures == 1 else ASK_AFTER_FAILURES_S
+
+        _asked[device_id] = (time.monotonic() + wait, battery, failures)
+
+        return battery
+
     # =====================================
     # Заряд, який зберігає Windows
     # =====================================
@@ -473,10 +520,9 @@ class WindowsBluetoothManager:
                 battery = None
 
                 # Мишки PG: свіжий заряд напряму з пристрою
-                if device_name in (
-                    "PG Superfight",
-                    "PG Taipan"
-                ):
+                direct = device_name in DIRECT_BATTERY_NAMES
+
+                if direct:
                     battery = await self.get_battery_level(
                         info.id
                     )
@@ -484,6 +530,10 @@ class WindowsBluetoothManager:
                 # Інакше — заряд, який зберігає Windows
                 if battery is None:
                     battery = await self.get_windows_battery(info)
+
+                # Windows теж не знає: питаємо сам пристрій
+                if battery is None and not direct:
+                    battery = await self.ask_battery(info.id)
 
                 devices.append({
                     "name": device_name,
@@ -501,6 +551,12 @@ class WindowsBluetoothManager:
             finally:
                 if device is not None:
                     device.close()
+
+        # Відключені забуваємо: після підключення спитаємо їх одразу
+        connected = {found["id"] for found in devices}
+
+        for device_id in [key for key in _asked if key not in connected]:
+            del _asked[device_id]
 
         return devices
 

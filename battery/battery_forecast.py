@@ -8,6 +8,7 @@
 # за минулі дні (див. battery_history.py).
 
 import json
+import math
 import time
 from dataclasses import asdict, dataclass
 from urllib.parse import quote
@@ -49,6 +50,14 @@ class Discharge:
     since: float = 0.0
     # Чи бачили ми, коли саме почався теперішній рівень
     edge: bool = False
+
+    def is_valid(self):
+        """Чи всі значення є числами: дані в реєстрі могли пошкодитися."""
+
+        return all(
+            isinstance(value, (int, float)) and math.isfinite(value)
+            for value in asdict(self).values()
+        )
 
     def add(self, level, seconds):
         """level: новий заряд. seconds: скільки пристрій працював після
@@ -253,6 +262,8 @@ class BatteryForecasts:
                 saved = json.loads(self._settings.value(self._path(key), "") or "{}")
                 device = Discharge(**saved) if saved else Discharge(level=level)
                 # Пошкоджені дані мають виявитися тут, а не під час показу
+                if not device.is_valid():
+                    raise ValueError("у збережених даних не числа")
                 device.remaining()
             except (TypeError, ValueError, ArithmeticError):
                 device = Discharge(level=level)
