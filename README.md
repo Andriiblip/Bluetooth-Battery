@@ -35,7 +35,7 @@ The accuracy of the charge level depends on the device: some devices report only
 
 The app automatically checks for a new version and can install it.
 
-To uninstall the app, turn off "Start with Windows" in the settings, close the app, and delete its folder. The battery history and error log are stored separately in `%LOCALAPPDATA%\Bluetooth Battery`, which you can also delete.
+To uninstall the app, turn off "Start with Windows" in the settings, close the app, and delete its folder. The battery history and error log are stored separately in `%LOCALAPPDATA%\Bluetooth Battery`, which you can also delete. The app's settings are stored in the Windows registry, under `HKEY_CURRENT_USER\Software\BluetoothDeviceMonitor`, which you can also delete.
 
 ## Requirements
 
@@ -49,6 +49,8 @@ Most likely, the device does not report its battery level, or it does so in a wa
 
 **The device is not on the list. What should I do?**\
 Check whether it is paired with Windows. If not, add it in the app: "Devices" → "Add".
+
+If the device works via a 2.4 GHz dongle, you don't need to pair it: the app most likely does not recognize this model yet. Create an [issue](https://github.com/Andriiblip/Bluetooth-Battery/issues) and specify its exact name.
 
 **Does the app work with a 2.4 GHz dongle?**\
 Partially. Only the Proove Superfight and Proove Taipan mice have been tested on real hardware. Support for other models is based on protocol descriptions from open-source projects, so it may not work.
