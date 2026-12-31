@@ -7,6 +7,11 @@ from updates.updates import APP_VERSION, parse_version
 # APP_VERSION в updates.py. Кожен рядок — окремий пункт у списку.
 # Те саме англійською — у CHANGES_EN нижче
 CHANGES = {
+    "1.7.3": (
+        "Після перемикання з панелі задач значки в треї одразу стоять у правильному порядку",
+        "Якщо Windows не знає заряду Bluetooth-миші чи клавіатури, програма питає сам пристрій",
+        "Пошкоджені дані прогнозу більше не зупиняють оновлення списку пристроїв",
+    ),
     "1.7.2": (
         "Після нового сполучення програма сама прибирає старий запис того самого пристрою",
         "У пошуку більше немає зайвих записів: пристроїв, яких немає поруч, і вже підключеної миші",
@@ -76,6 +81,11 @@ CHANGES = {
 # Для тих, хто вибрав англійську. Якщо версії тут немає, вікно запропонує
 # подивитися зміни на GitHub
 CHANGES_EN = {
+    "1.7.3": (
+        "After switching from the taskbar, the icons in the system tray immediately appear in the correct order",
+        "If Windows does not know the battery level of a Bluetooth mouse or keyboard, the program queries the device itself",
+        "Corrupted forecast data no longer prevents the device list from updating",
+    ),
     "1.7.2": (
         "After a new pairing, the app automatically removes the old entry for that same device",
         "The search results no longer include unnecessary entries: devices that aren't nearby and a mouse that's already connected",
