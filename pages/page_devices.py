@@ -5,6 +5,8 @@
 # з його спільним станом (self.settings, self.theme_colors() тощо),
 # тому його методи не викликають напряму — лише через self у BluetoothMonitor.
 
+import logging
+
 from PySide6.QtCore import QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
@@ -39,7 +41,13 @@ from bluetooth.bt_pairing import (
     is_bluetooth_address,
     is_same_device,
 )
-from interface.device_icons import DEFAULT_KIND, detect_device_type, device_pixmap
+from interface.device_icons import (
+    DEFAULT_KIND,
+    asleep_label,
+    detect_device_type,
+    device_pixmap,
+    moon_pixmap,
+)
 from translation.language import current_language, keep_translated, tr
 from core.threads import start_thread
 from taskbar.tray_icon import make_tray_icon, taskbar_is_light
@@ -61,6 +69,8 @@ from interface.widgets import (
     plain,
     style_disabled,
 )
+
+logger = logging.getLogger(__name__)
 
 # Як часто опитувати Windows про пристрої (мілісекунди).
 # Більше число дає менше навантаження у фоні, але повільніше оновлення заряду.
@@ -146,6 +156,22 @@ def make_scroll_page(page, header):
 
 # Підписи з другорядним текстом: їм оновлюємо колір при зміні теми
 MUTED_LABELS = []
+
+
+def with_moon(level, size):
+    """Місяць ліворуч від заряду: (розкладка, підпис для місяця)."""
+
+    moon = QLabel()
+    # Трохи нижче за середину: так він стоїть рівно з цифрами
+    moon.setFixedSize(size, size + 3)
+    moon.setAlignment(Qt.AlignmentFlag.AlignBottom)
+
+    layout = QHBoxLayout()
+    layout.setSpacing(6)
+    layout.addWidget(moon)
+    layout.addWidget(level)
+
+    return layout, moon
 
 
 def update_muted_colors(theme_key):
@@ -310,6 +336,14 @@ class SectionToggle(QAbstractButton):
         )
 
 
+def join_states(*states):
+    """«Зарядіть» і «Дані за 14:20» -> «Зарядіть · дані за 14:20»."""
+
+    first, *rest = [state for state in states if state]
+
+    return " · ".join([first, *(text[0].lower() + text[1:] for text in rest)])
+
+
 class DevicesPageMixin:
     """Усе, що стосується сторінки "Пристрої"."""
 
@@ -366,7 +400,9 @@ class DevicesPageMixin:
             row.addLayout(text, 1)
 
             widgets["battery_label"] = QLabel()
-            row.addWidget(widgets["battery_label"])
+            level, widgets["moon"] = with_moon(widgets["battery_label"], 18)
+            widgets["moon"].hide()
+            row.addLayout(level)
 
         else:
 
@@ -655,10 +691,9 @@ class DevicesPageMixin:
 
     def refresh_windows_devices(self):
 
-        if (
-            self.monitor_thread is not None
-            and self.monitor_thread.isRunning()
-        ):
+        # Потік міг щойно закінчитися, а monitor_finished ще в черзі: другий
+        # запуск тоді дав би два опитування одразу
+        if self.monitor_thread is not None:
             return
 
         self.read_bluetooth_state()
@@ -694,7 +729,8 @@ class DevicesPageMixin:
     def update_device_tray_icons(self, devices, light_taskbar):
         """Значки пристроїв у треї: зліва той, що перший у списку.
 
-        devices: ключ -> (назва, тип, заряд, прогноз, чи дані застарілі).
+        devices: ключ -> (назва, тип, заряд, прогноз, чи дані застарілі,
+        напис про сон).
 
         Пересувати значки Windows програмам не дозволяє. Тому вони стоять
         на місці, а пристрої між ними розподіляємо за порядком списку.
@@ -730,11 +766,13 @@ class DevicesPageMixin:
         # Показуємо справа наліво: тоді нові значки одразу стають за порядком
         for key, tray in reversed(self.device_tray_icons.items()):
 
-            name, kind, battery, forecast, stale = devices[key]
+            name, kind, battery, forecast, stale, asleep = devices[key]
 
             # Значок перемальовуємо лише коли на його місці щось змінилося:
             # пристрій, заряд, тема панелі задач або дані застаріли
-            state = (key, name, kind, battery, forecast, light_taskbar, stale)
+            state = (
+                key, name, kind, battery, forecast, light_taskbar, stale, asleep
+            )
 
             if self.tray_state.get(tray) == state:
                 continue
@@ -742,9 +780,11 @@ class DevicesPageMixin:
             self.tray_state[tray] = state
 
             # Одразу в кількох розмірах: Windows візьме потрібний під свій DPI
-            tray.setIcon(make_tray_icon(battery, light_taskbar, stale, kind))
+            tray.setIcon(make_tray_icon(
+                battery, light_taskbar, stale, kind, bool(asleep)
+            ))
             tray.setToolTip(
-                self.device_tray_tooltip(name, battery, stale, forecast)
+                self.device_tray_tooltip(name, battery, stale, forecast, asleep)
             )
             tray.show()
 
@@ -767,8 +807,11 @@ class DevicesPageMixin:
             trays, key=lambda tray: (places[tray].y(), places[tray].x())
         )
 
-    def device_tray_tooltip(self, name, battery, stale, forecast=""):
-        """Підказка значка пристрою. Windows показує до 127 символів."""
+    def device_tray_tooltip(self, name, battery, stale, forecast="", asleep=""):
+        """Підказка значка пристрою. Windows показує до 127 символів.
+
+        asleep: напис про сон (asleep_label), тоді прогнозу не пишемо.
+        """
 
         if len(name) > TRAY_NAME_LENGTH:
             name = name[:TRAY_NAME_LENGTH - 1].rstrip() + "…"
@@ -779,13 +822,13 @@ class DevicesPageMixin:
         if stale and self.last_update_time:
             return tr("{text}\nДані за {time}", text=text, time=self.last_update_time)
 
-        if forecast:
+        if forecast and not asleep:
             text += f", {forecast}"
 
         if battery <= CHARGE_NOW_LEVEL:
-            return tr("{text}. Зарядіть", text=text)
+            text = tr("{text}. Зарядіть", text=text)
 
-        return text
+        return f"{text}\n{asleep}" if asleep else text
 
     def forecast_text(self, key):
         """Прогноз часу роботи або порожній рядок: ще невідомо чи дані старі."""
@@ -1213,10 +1256,13 @@ class DevicesPageMixin:
         )
 
         forecast = self.forecast_text(key) if connected else ""
+        asleep = asleep_label(device, device_kind) if connected else ""
+        stale_text = self.stale_text(device)
 
         state = (
-            name, device_kind, connected, address, connection_type,
-            battery, forecast, theme_key, stale, self.devicePixelRatioF(),
+            name, device_kind, connected, address, connection_type, battery,
+            forecast, theme_key, stale, stale_text, asleep,
+            self.devicePixelRatioF(),
         )
 
         if self.card_state.get(key) == state:
@@ -1239,8 +1285,13 @@ class DevicesPageMixin:
         # Повна назва, з'єднання й адреса — у підказці при наведенні
         tooltip = f"{name}\n{connection_type} • {address}"
 
+        if asleep:
+            tooltip += f"\n{asleep}"
+            if battery is not None:
+                tooltip += "\n" + tr("Показано останній відомий заряд")
+
         # Чому прогнозу немає
-        if (
+        elif (
             connected and battery is not None and battery < 100
             and not forecast and not stale
         ):
@@ -1251,24 +1302,55 @@ class DevicesPageMixin:
         card.set_state(battery, theme_key, stale=stale)
 
         if connected:
-            self.show_card_battery(widgets, battery, device_type, forecast)
+            self.show_card_battery(
+                widgets, battery, device_type, forecast, asleep,
+                stale_text
+            )
         else:
             self.update_connect_button(key)
 
-    def show_card_battery(self, widgets, battery, device_type, forecast):
+    def stale_text(self, device):
+        """Напис для пристрою, якого не вдалося оновити, або ""."""
+
+        if not device.get("stale"):
+            return ""
+
+        if not self.last_update_time:
+            return tr("Дані застаріли")
+
+        return tr("Дані за {time}", time=self.last_update_time)
+
+    def show_card_battery(
+        self, widgets, battery, device_type, forecast, asleep="", stale=""
+    ):
         """Заряд і напис під назвою в рядку підключеного пристрою."""
 
         tc = self.theme_colors()
 
         # Низький заряд видно не лише за кольором
         low = battery is not None and battery <= CHARGE_NOW_LEVEL
-        hint = tr("Зарядіть") if low else device_type
+        hint = tr("Зарядіть") if low else asleep or device_type
+
+        # Два стани разом: прогнозу для них місця вже немає
+        if low and asleep:
+            hint = join_states(hint, asleep)
+            forecast = ""
+
+        if stale:
+            hint = join_states(hint, stale)
 
         widgets["hint"].setText(f"{hint} · {forecast}" if forecast else hint)
+        # Стан важливіший: прогноз, що не вмістився, не обрізаємо, а ховаємо
+        widgets["hint"].set_short(hint if asleep else stale)
         widgets["hint"].setFont(
             getFont(12, QFont.Weight.DemiBold) if low else getFont(12)
         )
         widgets["hint"].set_color(tc["text" if low else "secondary"])
+
+        widgets["moon"].setPixmap(
+            moon_pixmap(tc["text"], 18, self.devicePixelRatioF())
+        )
+        widgets["moon"].setVisible(bool(asleep) and battery is not None)
 
         if battery is None:
             widgets["battery_label"].setText(tr("Немає даних"))
@@ -1306,7 +1388,7 @@ class DevicesPageMixin:
             )
             devices[key] = (
                 name, kind, int(battery), self.forecast_text(key),
-                bool(device.get("stale"))
+                bool(device.get("stale")), asleep_label(device, kind)
             )
 
         return devices
@@ -1378,6 +1460,8 @@ class DevicesPageMixin:
         }
 
         menu = RoundMenu(parent=self)
+        # Інакше кожне відкрите меню лишалося б у пам'яті
+        menu.closedSignal.connect(menu.deleteLater)
         self.style_menu(menu)
 
         customize = Action(FluentIcon.SETTING, tr("Налаштувати пристрій"))
@@ -1827,7 +1911,13 @@ class DevicesPageMixin:
         )
 
         toast.set_audio(audio.Default, loop=False)
-        toast.show()
+
+        # Сповіщення показує PowerShell: його можуть заборонити. Список
+        # пристроїв однаково має оновитися
+        try:
+            toast.show()
+        except OSError:
+            logger.exception("Не вдалося показати сповіщення")
 
     def check_battery_notifications(self, battery, device_name, device_key):
 

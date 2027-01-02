@@ -22,6 +22,15 @@ DEVICE_LABELS = {
     "gamepad": "Геймпад",
 }
 
+# Пристрій на донглі не відповідає: спить він чи вимкнений, донгл не каже
+ASLEEP_LABELS = {
+    "mouse": "Спить або вимкнена",
+    "keyboard": "Спить або вимкнена",
+    "speaker": "Спить або вимкнена",
+    "headphones": "Сплять або вимкнені",
+}
+DEFAULT_ASLEEP_LABEL = "Спить або вимкнений"
+
 DEFAULT_KIND = "other"
 DEFAULT_LABEL = "Bluetooth-пристрій"
 
@@ -138,6 +147,18 @@ def detect_device_type(name, kind=None):
     return kind, tr(DEVICE_LABELS.get(kind, DEFAULT_LABEL))
 
 
+def asleep_label(device, kind):
+    """«Спить або вимкнена» або порожній рядок.
+
+    Застарілі дані мають власний вигляд: чи спить пристрій, тоді невідомо.
+    """
+
+    if not device.get("asleep") or device.get("stale"):
+        return ""
+
+    return tr(ASLEEP_LABELS.get(kind, DEFAULT_ASLEEP_LABEL))
+
+
 # Контурні значки в сітці 24x24 (лінія, округлі кінці)
 ICON_SHAPES = {
     "mouse": (
@@ -195,7 +216,27 @@ def device_pixmap(kind, color, size=18, dpr=1.0):
 
     shapes = ICON_SHAPES.get(kind, ICON_SHAPES[DEFAULT_KIND])
 
-    svg = _SVG_HEAD.replace("COLOR", color) + shapes + "</svg>"
+    return _svg_pixmap(
+        _SVG_HEAD.replace("COLOR", color) + shapes + "</svg>", size, dpr
+    )
+
+
+def moon_svg(color):
+    """Місяць: пристрій спить або вимкнений."""
+
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+        '<path d="M20.6 14.6A9 9 0 1 1 9.4 3.4 7.2 7.2 0 0 0 20.6 14.6Z" '
+        f'fill="{color}" stroke="{color}" stroke-width="1" '
+        'stroke-linejoin="round"/></svg>'
+    )
+
+
+def moon_pixmap(color, size, dpr=1.0):
+    return _svg_pixmap(moon_svg(color), size, dpr)
+
+
+def _svg_pixmap(svg, size, dpr):
 
     renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
 
@@ -364,4 +405,58 @@ MEDIUM_GLYPHS = {
         "..##.",
         "..#..",
     ),
+}
+
+
+# Місяць для трею замість значка пристрою, який спить. Для кожного розміру
+# значка: (рядки, збільшення)
+_MOON_8 = (
+    "..###...",
+    ".###....",
+    "####....",
+    "####....",
+    "####...#",
+    "#####.##",
+    ".######.",
+    "..####..",
+)
+_MOON_12 = (
+    "....##......",
+    "..###.......",
+    ".###........",
+    ".###........",
+    "####........",
+    "####........",
+    "####.......#",
+    "#####.....##",
+    ".##########.",
+    ".##########.",
+    "..########..",
+    "....####....",
+)
+_MOON_16 = (
+    ".....###........",
+    "...####.........",
+    "..####..........",
+    ".#####..........",
+    ".####...........",
+    "#####...........",
+    "#####...........",
+    "#####...........",
+    "######..........",
+    "######.........#",
+    "########.....###",
+    ".##############.",
+    ".##############.",
+    "..############..",
+    "...##########...",
+    ".....######.....",
+)
+MOON_GLYPHS = {
+    16: (_MOON_8, 1),
+    20: (_MOON_8, 1),
+    24: (_MOON_12, 1),
+    32: (_MOON_16, 1),
+    48: (_MOON_12, 2),
+    64: (_MOON_16, 2),
 }

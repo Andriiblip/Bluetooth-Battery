@@ -49,10 +49,21 @@ SLEEP_GRACE_S = 10 * 60
 # лише щоб одна пропущена відповідь не прибрала їх зі списку.
 HEADPHONES_GRACE_S = 60
 
+# Стільки часу пристрій має мовчати, щоб показати, що він спить: одна пропущена
+# відповідь між опитуваннями не повинна блимнути позначкою
+ASLEEP_AFTER_S = 45
+
 # Після перемикання на Bluetooth приймач ще якийсь час каже, що миша
 # на зв'язку. Впізнаємо її за зарядом: два способи виміряти його
 # розходяться не більше ніж на стільки відсотків.
 SAME_BATTERY_MARGIN = 3
+
+# Як ці миші звуться на Bluetooth: (приймач, кінець назви з приймача) -> назва.
+# Лише перевірені на справжніх мишах: приймач може називати мишу інакше
+BLUETOOTH_NAMES = {
+    ((0x249A, 0x5C2F), "T300"): "PG Superfight",
+    ((0x248A, 0x8373), "PG Taipan"): "PG Taipan",
+}
 
 # Приймачі, помилку яких уже записано в журнал: опитуємо часто,
 # повтори не потрібні
@@ -1505,7 +1516,22 @@ def _is_connected(device, kind):
     return device.get("status") == "Connected" and device_kind == kind
 
 
-def _is_on_bluetooth(state, bluetooth_devices):
+def _can_be_same(ids, state, device):
+    """Чи може Bluetooth-пристрій бути тим самим, що й на донглі.
+
+    False, лише коли знаємо, як ця миша зветься на Bluetooth, і назва інша.
+    """
+
+    name = str(device.get("name") or "").strip().casefold()
+
+    return not name or not any(
+        ids == receiver and state.model.endswith(model)
+        and name != known.casefold()
+        for (receiver, model), known in BLUETOOTH_NAMES.items()
+    )
+
+
+def _is_on_bluetooth(ids, state, bluetooth_devices):
     """Чи пристрій з донгла — це один із Bluetooth-пристроїв.
 
     Миша працює або там, або там. Якщо на донглі мовчить, то перемкнута
@@ -1514,7 +1540,8 @@ def _is_on_bluetooth(state, bluetooth_devices):
     """
 
     same_kind = [
-        device for device in bluetooth_devices if _is_connected(device, state.kind)
+        device for device in bluetooth_devices
+        if _is_connected(device, state.kind) and _can_be_same(ids, state, device)
     ]
 
     if not state.awake:
@@ -1549,7 +1576,7 @@ def get_dongle_devices(bluetooth_devices):
         else:
             _last_battery[key] = state.battery
 
-        if _is_on_bluetooth(state, bluetooth_devices):
+        if _is_on_bluetooth(ids, state, bluetooth_devices):
             _last_awake.pop(key, None)
             continue
 
@@ -1583,6 +1610,8 @@ def get_dongle_devices(bluetooth_devices):
             "status": "Connected",
             "battery": state.battery,
             "charging": state.charging,
+            # Спить чи вимкнений, приймач не розрізняє
+            "asleep": now - _last_awake[key] >= ASLEEP_AFTER_S,
             "kind": state.kind,
             "connection_type": tr("Донгл 2,4 ГГц"),
         })

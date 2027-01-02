@@ -37,6 +37,9 @@ logger = logging.getLogger(__name__)
 # Скільки чекати, доки Windows справді змінить стан (секунди)
 SWITCH_WAIT_S = 6
 
+# Скільки чекати на відповідь про стан (секунди)
+READ_TIMEOUT_S = 20
+
 # Через скільки після перемикання перечитати пристрої (мілісекунди)
 REFRESH_DELAY_MS = 1500
 
@@ -94,13 +97,17 @@ class RadioThread(QThread):
 
     def run(self):
 
-        work = read_state if self.target is None else (
-            lambda: switch_state(self.target)
-        )
+        work = (
+            lambda: asyncio.wait_for(read_state(), READ_TIMEOUT_S)
+        ) if self.target is None else (lambda: switch_state(self.target))
 
         try:
             state = asyncio.run(run_interruptible(self, work()))
         except asyncio.CancelledError:
+            return
+        except TimeoutError:
+            # Лишається попередній стан
+            logger.warning("Windows не відповіла про стан Bluetooth")
             return
         except Exception:
             logger.exception("Не вдалося прочитати або змінити стан Bluetooth")
@@ -118,6 +125,9 @@ class BluetoothSwitchMixin:
 
         # Перемикання, що триває зараз
         self.radio_thread = None
+
+        # Читання стану, що триває зараз
+        self.state_thread = None
 
         self.bluetooth_switches = []
         self.bluetooth_off_cards = []
@@ -252,9 +262,17 @@ class BluetoothSwitchMixin:
     def read_bluetooth_state(self):
         """Стан могли змінити й у самій Windows."""
 
-        thread = RadioThread()
-        thread.done.connect(self.bluetooth_state_read)
-        start_thread(thread)
+        # Якщо Windows зависне, потоки не накопичуються
+        if self.state_thread is not None:
+            return
+
+        self.state_thread = RadioThread()
+        self.state_thread.done.connect(self.bluetooth_state_read)
+        self.state_thread.finished.connect(self.bluetooth_state_finished)
+        start_thread(self.state_thread)
+
+    def bluetooth_state_finished(self):
+        self.state_thread = None
 
     def bluetooth_state_read(self, state):
 

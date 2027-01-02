@@ -83,6 +83,9 @@ def log(*args):
 # id -> (коли питати знову, остання відповідь, скільки невдач поспіль)
 _asked = {}
 
+# Те саме для Classic-пристроїв: їх опитує інша частина
+_asked_classic = {}
+
 # Помилки, які вже є в журналі
 _logged_errors = set()
 
@@ -271,6 +274,15 @@ def device_selector(device_class):
     return device_class.get_device_selector()
 
 
+def forget_absent(asked, connected):
+    """Прибирає з asked пристрої, яких немає серед підключених."""
+
+    # Classic опитує ще й пошук зі свого потоку
+    for device_id in list(asked):
+        if device_id not in connected:
+            asked.pop(device_id, None)
+
+
 class WindowsBluetoothManager:
 
     # =====================================
@@ -402,14 +414,14 @@ class WindowsBluetoothManager:
             if device is not None:
                 device.close()
 
-    async def ask_battery(self, device_id):
+    async def ask_battery(self, device_id, asked=_asked):
         """Заряд від самого пристрою, коли Windows його не знає, або None.
 
         Між запитами повертає попередню відповідь.
         """
 
         now = time.monotonic()
-        next_time, battery, failures = _asked.get(device_id, (now, None, 0))
+        next_time, battery, failures = asked.get(device_id, (now, None, 0))
 
         if now < next_time:
             return battery
@@ -428,7 +440,7 @@ class WindowsBluetoothManager:
             failures += 1
             wait = ASK_AFTER_FAILURE_S if failures == 1 else ASK_AFTER_FAILURES_S
 
-        _asked[device_id] = (time.monotonic() + wait, battery, failures)
+        asked[device_id] = (time.monotonic() + wait, battery, failures)
 
         return battery
 
@@ -553,10 +565,7 @@ class WindowsBluetoothManager:
                     device.close()
 
         # Відключені забуваємо: після підключення спитаємо їх одразу
-        connected = {found["id"] for found in devices}
-
-        for device_id in [key for key in _asked if key not in connected]:
-            del _asked[device_id]
+        forget_absent(_asked, {found["id"] for found in devices})
 
         return devices
 
@@ -576,6 +585,9 @@ class WindowsBluetoothManager:
         )
 
         log("CLASSIC DEVICES FOUND:", len(device_infos))
+
+        # Кого питали через BLE-сервіс
+        asked = set()
 
         # Заряд геймпадів Nintendo читаємо лише якщо такий геймпад є
         switch_pads = None
@@ -611,7 +623,8 @@ class WindowsBluetoothManager:
                 # Параметри Windows)
                 battery = await self.get_windows_battery(info)
 
-                # Якщо там його немає, пробуємо прочитати через BLE-сервіс
+                # Якщо там його немає, пробуємо прочитати через BLE-сервіс,
+                # але нечасто: колонка чи телефон мовчатиме щоразу
                 if battery is None:
 
                     log("CLASSIC ID:", info.id)
@@ -624,8 +637,9 @@ class WindowsBluetoothManager:
 
                     log("CONVERTED BLE ID:", ble_device_id)
 
-                    battery = await self.get_battery_level(
-                        ble_device_id
+                    asked.add(ble_device_id)
+                    battery = await self.ask_battery(
+                        ble_device_id, _asked_classic
                     )
 
                 # Геймпади Nintendo (і сумісні, як Manba One V2): заряд
@@ -661,6 +675,8 @@ class WindowsBluetoothManager:
             finally:
                 if device is not None:
                     device.close()
+
+        forget_absent(_asked_classic, asked)
 
         return devices
 

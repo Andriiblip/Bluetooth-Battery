@@ -28,6 +28,7 @@ from qfluentwidgets import FluentIcon, TransparentToolButton
 from qfluentwidgets.common.font import getFont
 
 from interface.app_theme import CHARGE_NOW_LEVEL, battery_color
+from interface.device_icons import asleep_label, detect_device_type
 from battery.battery_forecast import duration_text
 from translation.language import keep_translated, tr
 from pages.page_devices import address_key, make_scroll_page, page_header
@@ -658,21 +659,26 @@ class HistoryPageMixin:
         history = self.history.device(address_key(key))
         connected = device.get("status") == "Connected"
         fresh = address_key(key) not in self.stale_keys
+        kind, _label = detect_device_type(device.get("name"), device.get("kind"))
+        asleep = asleep_label(device, kind) if connected else ""
 
         self.history_title.setText(self.shown_name(key, device))
         self.history_title.setToolTip(self.history_title.text())
         self.history_chart.set_data(
-            history, self.history_head(history, connected, fresh, now),
+            history, self.history_head(history, connected, fresh, now, asleep),
             self.history_span, now
         )
         self.fill_history_cards(address_key(key), history, connected, now)
 
-    def history_head(self, history, connected, fresh, now):
+    def history_head(self, history, connected, fresh, now, asleep=""):
 
         level = history.level()
 
         if level is None:
             return tr("Немає даних")
+
+        if asleep:
+            return tr("{state} · востаннє {level}%", state=asleep, level=level)
 
         if connected and history.open and fresh:
             return tr("Зараз {level}%", level=level)

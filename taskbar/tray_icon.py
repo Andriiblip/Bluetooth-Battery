@@ -1,5 +1,5 @@
 # Малювання значка заряду для системного трею: згори значок пристрою кольором
-# рівня заряду, під ним цифри.
+# рівня заряду, під ним цифри. Поки пристрій спить, замість значка місяць.
 
 import ctypes
 import logging
@@ -20,6 +20,7 @@ from interface.app_theme import CRITICAL_LEVEL, THEMES, battery_color
 from interface.device_icons import (
     DEFAULT_KIND,
     MEDIUM_GLYPHS,
+    MOON_GLYPHS,
     SMALL_GLYPHS,
     device_pixmap,
 )
@@ -253,12 +254,13 @@ def draw_digits(painter, text, size, top, height, color):
 
 
 def build_battery_pixmap(battery, size, light_taskbar, stale=False,
-                         kind=DEFAULT_KIND):
+                         kind=DEFAULT_KIND, asleep=False):
     """Малює значок одного розміру (з TRAY_LAYOUTS).
 
     battery: заряд 0–100 або None (невідомий, буде «?»).
     stale: дані застарілі, значок сірий.
     kind: тип пристрою з device_icons.
+    asleep: пристрій спить або вимкнений, замість його значка місяць.
     """
 
     glyphs, glyph_scale, digits_top, digits_height = TRAY_LAYOUTS[size]
@@ -289,7 +291,11 @@ def build_battery_pixmap(battery, size, light_taskbar, stale=False,
     painter = QPainter(pixmap)
     painter.setPen(Qt.PenStyle.NoPen)
 
-    glyph = glyphs.get(kind, glyphs[DEFAULT_KIND])
+    if asleep and not stale and battery is not None:
+        glyph, glyph_scale = MOON_GLYPHS[size]
+    else:
+        glyph = glyphs.get(kind, glyphs[DEFAULT_KIND])
+
     draw_bitmap(
         painter, glyph, (size - len(glyph[0]) * glyph_scale) // 2, 0,
         glyph_scale, level_color
@@ -305,14 +311,17 @@ def build_battery_pixmap(battery, size, light_taskbar, stale=False,
     return pixmap
 
 
-def make_tray_icon(battery, light_taskbar, stale=False, kind=DEFAULT_KIND):
+def make_tray_icon(battery, light_taskbar, stale=False, kind=DEFAULT_KIND,
+                   asleep=False):
     """Збирає значок заряду (0–100 або None) в усіх розмірах для трею."""
 
     icon = QIcon()
 
     for size in TRAY_LAYOUTS:
         icon.addPixmap(
-            build_battery_pixmap(battery, size, light_taskbar, stale, kind)
+            build_battery_pixmap(
+                battery, size, light_taskbar, stale, kind, asleep
+            )
         )
 
     return icon

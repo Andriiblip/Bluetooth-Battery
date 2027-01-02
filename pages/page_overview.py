@@ -3,14 +3,22 @@
 #
 # OverviewPageMixin підмішується в BluetoothMonitor (window.py).
 
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout
 
 from qfluentwidgets.common.font import getFont
 
-from interface.app_theme import battery_color
-from interface.device_icons import detect_device_type, device_pixmap
+from interface.app_theme import CHARGE_NOW_LEVEL, battery_color
+from interface.device_icons import (
+    asleep_label,
+    detect_device_type,
+    device_pixmap,
+    moon_pixmap,
+)
 from translation.language import tr
-from pages.page_devices import make_scroll_page, page_header
+from pages.page_devices import (
+    join_states, make_scroll_page, page_header, with_moon
+)
 from interface.tray_popup import BOTTOM_MARGIN, FOOTER_HEIGHT, HEADER_HEIGHT
 from interface.widgets import DeviceRow, ElidedLabel, RowDrag
 
@@ -85,6 +93,8 @@ class OverviewPageMixin:
                 "battery": int(battery) if battery is not None else None,
                 "forecast": self.forecast_text(key),
                 "stale": bool(device.get("stale")),
+                "stale_text": self.stale_text(device),
+                "asleep": asleep_label(device, kind),
             }
 
         # Порядок такий самий, як на сторінці «Пристрої»
@@ -205,11 +215,19 @@ class OverviewPageMixin:
         name = ElidedLabel(device["name"], colors["text"])
         name.setFont(getFont(14))
 
-        # Під назвою прогноз часу роботи, а поки його немає — тип пристрою
+        # Під назвою стан або прогноз, а поки його немає — тип пристрою.
+        # Низький заряд видно не лише за кольором, як і на сторінці «Пристрої»
+        low = battery is not None and battery <= CHARGE_NOW_LEVEL
+        state = device["asleep"] or device["stale_text"] or device["forecast"]
+
         hint = ElidedLabel(
-            device["forecast"] or device["type"], colors["secondary"]
+            join_states(tr("Зарядіть"), state) if low
+            else state or device["type"],
+            colors["text" if low else "secondary"]
         )
-        hint.setFont(getFont(12))
+        hint.setFont(
+            getFont(12, QFont.Weight.DemiBold) if low else getFont(12)
+        )
 
         text = QVBoxLayout()
         text.setSpacing(0)
@@ -230,7 +248,14 @@ class OverviewPageMixin:
                 f"color: {colors['text']}; font-size: 20px; font-weight: 600;"
             )
 
-        layout.addWidget(level)
+        if device["asleep"] and battery is not None:
+            level_layout, moon = with_moon(level, 16)
+            moon.setPixmap(
+                moon_pixmap(colors["text"], 16, self.devicePixelRatioF())
+            )
+            layout.addLayout(level_layout)
+        else:
+            layout.addWidget(level)
 
         return row
 
@@ -241,7 +266,11 @@ class OverviewPageMixin:
         self.overview_status.setText(
             self.update_status_text() or tr("Оновлення пристроїв…")
         )
-        self.overview_status.setToolTip(self.last_error)
+        # Повний напис про помилку не вміщується: він у підказці
+        self.overview_status.set_short(tr("Не оновлено") if failed else "")
+        self.overview_status.setToolTip(
+            f"{self.update_status_text()}\n{self.last_error}" if failed else ""
+        )
         self.overview_status.set_color(
             battery_color(0, self.theme_key()) if failed
             else self.theme_colors()["secondary"]

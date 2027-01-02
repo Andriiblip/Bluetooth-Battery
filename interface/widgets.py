@@ -54,6 +54,7 @@ class ElidedLabel(QLabel):
         super().__init__(parent)
 
         self._color = QColor(color)
+        self._short = ""
 
         # Назву пристрою показуємо як є, навіть якщо в ній є теги
         self.setTextFormat(Qt.TextFormat.PlainText)
@@ -67,6 +68,12 @@ class ElidedLabel(QLabel):
 
     def set_color(self, color):
         self._color = QColor(color)
+        self.update()
+
+    def set_short(self, text):
+        """Що показати, якщо весь текст не вміщується; "" — обрізати його."""
+
+        self._short = text
         self.update()
 
     def sizeHint(self):
@@ -85,11 +92,17 @@ class ElidedLabel(QLabel):
         painter.setPen(self._color)
         painter.setFont(self.font())
 
+        metrics = QFontMetrics(self.font())
+        text = self.text()
+
+        if self._short and metrics.horizontalAdvance(text) > self.width():
+            text = self._short
+
         painter.drawText(
             self.rect(),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-            QFontMetrics(self.font()).elidedText(
-                self.text(),
+            metrics.elidedText(
+                text,
                 Qt.TextElideMode.ElideRight,
                 self.width()
             )

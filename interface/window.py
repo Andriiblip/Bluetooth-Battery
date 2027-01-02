@@ -570,7 +570,8 @@ class BluetoothMonitor(
             device["tooltip"] = (
                 tr("{name}: немає даних", name=name) if battery is None
                 else self.device_tray_tooltip(
-                    name, battery, device["stale"], device["forecast"]
+                    name, battery, device["stale"], device["forecast"],
+                    device["asleep"]
                 )
             )
 
@@ -638,6 +639,8 @@ class BluetoothMonitor(
         """Меню віджета (ПКМ)."""
 
         menu = RoundMenu(parent=self)
+        # Інакше кожне відкрите меню лишалося б у пам'яті
+        menu.closedSignal.connect(menu.deleteLater)
         self.style_menu(menu)
 
         for icon, text, action in (

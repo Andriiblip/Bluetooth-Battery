@@ -32,7 +32,7 @@ from PySide6.QtWidgets import QToolTip
 
 from interface.app_theme import THEMES, battery_color
 from interface.desktop_widget import FONT_FAMILIES
-from interface.device_icons import DEFAULT_KIND, ICON_SHAPES
+from interface.device_icons import DEFAULT_KIND, ICON_SHAPES, moon_svg
 from translation.language import tr
 from taskbar.taskbar_space import taskbar_space
 from core.windows_version import is_windows_11
@@ -249,6 +249,20 @@ def draw_icon(painter, kind, x, y, size, line, color):
     )
 
 
+def draw_device_icon(painter, device, x, y, size, line, color):
+    """Значок пристрою, а поки він спить — місяць на тому самому місці."""
+
+    if (
+        device.get("asleep") and not device.get("stale")
+        and device["battery"] is not None
+    ):
+        QSvgRenderer(QByteArray(moon_svg(color).encode("utf-8"))).render(
+            painter, QRectF(x, y, size, size)
+        )
+    else:
+        draw_icon(painter, device["kind"], x, y, size, line, color)
+
+
 def device_colors(device, theme):
     """Кольори заряду і значка."""
 
@@ -302,9 +316,8 @@ def draw_device(painter, x, middle, width, device, theme, scale=1):
     row = middle + ROW_OFFSET * scale
     size = ICON_SIZE * scale
 
-    draw_icon(
-        painter, device["kind"], x, row - size / 2, size, ICON_LINE * scale,
-        icon_color
+    draw_device_icon(
+        painter, device, x, row - size / 2, size, ICON_LINE * scale, icon_color
     )
     painter.setFont(panel_font(round(FONT_SIZE * scale)))
     draw_text(
@@ -321,8 +334,8 @@ def draw_column_device(painter, center, y, device, theme):
 
     color, icon_color = device_colors(device, theme)
 
-    draw_icon(
-        painter, device["kind"], center - ICON_SIZE / 2, y, ICON_SIZE, ICON_LINE,
+    draw_device_icon(
+        painter, device, center - ICON_SIZE / 2, y, ICON_SIZE, ICON_LINE,
         icon_color
     )
     painter.setFont(panel_font())
@@ -498,8 +511,8 @@ class TaskbarPanel(QObject):
             self._set_state(UNAVAILABLE)
 
     def set_devices(self, devices, theme, empty_text):
-        """devices: [{"name", "kind", "battery", "tooltip", "stale"}]
-        зліва направо.
+        """devices: [{"name", "kind", "battery", "tooltip", "stale",
+        "asleep"}] зліва направо.
         theme: ключ THEMES (див. panel_theme).
         empty_text: підказка, коли показувати нічого."""
 
