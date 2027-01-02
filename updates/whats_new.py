@@ -7,6 +7,13 @@ from updates.updates import APP_VERSION, parse_version
 # APP_VERSION в updates.py. Кожен рядок — окремий пункт у списку.
 # Те саме англійською — у CHANGES_EN нижче
 CHANGES = {
+    "1.7.4": (
+        "Якщо пристрій на донглі заснув або вимкнений, біля його заряду з'являється місяць: у вікні, на панелі задач і в треї",
+        "У віконці з трею за низького заряду написано «Зарядіть»",
+        "Якщо заряд не вдалося оновити, видно, за який час показано дані",
+        "Дві миші з майже однаковим зарядом тепер видно окремо",
+        "Програма використовує менше пам'яті та рідше звертається до колонок і телефонів",
+    ),
     "1.7.3": (
         "Після перемикання з панелі задач значки в треї одразу стоять у правильному порядку",
         "Якщо Windows не знає заряду Bluetooth-миші чи клавіатури, програма питає сам пристрій",
@@ -81,6 +88,13 @@ CHANGES = {
 # Для тих, хто вибрав англійську. Якщо версії тут немає, вікно запропонує
 # подивитися зміни на GitHub
 CHANGES_EN = {
+    "1.7.4": (
+        "If a device connected via a dongle is asleep or turned off, a moon appears with its battery level: in the window, on the taskbar, and in the system tray",
+        "The tray window displays \"Charge now\" when the battery is low",
+        "If the battery level could not be updated, you can see what time the data is from",
+        "Two mice with nearly identical battery levels are now displayed separately",
+        "The app uses less memory and contacts speakers and phones less often",
+    ),
     "1.7.3": (
         "After switching from the taskbar, the icons in the system tray immediately appear in the correct order",
         "If Windows does not know the battery level of a Bluetooth mouse or keyboard, the program queries the device itself",
